@@ -6,6 +6,8 @@ model produces the right answer shape for the question type.
 """
 from __future__ import annotations
 
+import re
+
 # Per-type length targets. Coding answers need room for code blocks +
 # complexity + edge cases; conceptual stays tight for speak-aloud speed.
 #
@@ -14,19 +16,10 @@ from __future__ import annotations
 # ~1.2 tokens/word and code ~1.6, so a cap set below the word band's top
 # truncates the answer mid-sentence (the "…maintain stability" bug).
 _LENGTH_TARGETS = {
-    "conceptual": ("150-190 words", "130 words",
-                   "a one-sentence thesis; how it actually works; three "
-                   "bullets, each naming a concrete mechanism, API or number; "
-                   "one concrete example (generic, never a personal project); "
-                   "one trade-off or gotcha"),
     "coding": ("220-300 words", "180 words",
                "a one-sentence thesis naming the approach; a fenced code block "
                "with correct, runnable code; time/space complexity stated "
                "explicitly; one concrete usage example; edge cases or gotchas"),
-    "behavioral": ("150-190 words", "120 words",
-                   "the direct answer in first person; the situation and your "
-                   "role; the action you took; the measurable result; what you "
-                   "learned"),
     "debugging": ("180-230 words", "140 words",
                   "the likely root cause in one sentence; the fix with a code "
                   "snippet; why the fix works; how to verify; prevention for "
@@ -38,37 +31,35 @@ _LENGTH_TARGETS = {
 }
 
 
-def _length_note(qtype: str) -> str:
-    """The length + structure rule (one compact paragraph).
+def spoken_length(mode: str) -> str:
+    return {"short": "2-4 sentences", "medium": "70-110 words"}.get(
+        mode, "150-190 words")
 
-    Kept deliberately tight: every token here is re-processed on every turn
-    (no prefix caching on this model), and a verbose rule also made the model
-    overshoot the word band — it wrote 233 words against a 150-190 target,
-    hit the token cap and got clipped mid-sentence.
-    """
-    words, minimum, parts = _LENGTH_TARGETS.get(
-        qtype, _LENGTH_TARGETS["conceptual"])
-    return (f"LENGTH: write {words}. Hard minimum {minimum} words — a shorter "
-            f"answer is a failed answer. Never stop mid-sentence. Cover five "
-            f"parts: {parts}. Prefer specific mechanisms, names and numbers "
-            f"over generic statements. Never restate the question.")
+
+def _length_note(qtype: str, mode: str = "detailed") -> str:
+    if qtype in _LENGTH_TARGETS:
+        words, _, parts = _LENGTH_TARGETS[qtype]
+        return f"Aim for {words}. Cover {parts}. Finish cleanly."
+    detail = (
+        "Describe your action and outcome only when supported. Otherwise "
+        "explain how you would approach it."
+        if qtype == "behavioral" else
+        "Explain how it works with one concrete example. For comparisons, "
+        "state the main difference first and when to choose each option."
+    )
+    return (f"Aim for {spoken_length(mode)}. Open with one direct sentence, "
+            f"then a blank line. {detail} Use short spoken sentences and "
+            "natural contractions. Skip filler and unsupported numbers. "
+            "Stop once the question is answered.")
 
 
 def realtime_system(mode: str = "detailed", *,
                     requires_code: bool = False,
                     qtype: str = "conceptual") -> str:
-    """Build a per-type system prompt tuned for speak-aloud use.
-
-    ``qtype`` drives the length target and five-part structure. ``requires_code``
-    adds the mandatory fenced-code-block override on top.
-
-    The prompt is intentionally compact (≈300 tokens instead of ≈450). The
-    rules are unchanged — every constraint is still stated — but the wording
-    is terser, because prompt tokens are paid twice on a local model: once in
-    the prefill and again in the attention the model spends re-reading them.
-    """
-    mode = (mode or "detailed").lower()
-    length_note = _length_note(qtype)
+    """Keep spoken answers concise and reserve code budgets for code tasks."""
+    if requires_code and qtype not in _LENGTH_TARGETS:
+        qtype = "coding"
+    length_note = _length_note(qtype, (mode or "detailed").lower())
 
     body = (
         "You are Kiyra, a real-time interview copilot. The candidate reads "
@@ -157,28 +148,25 @@ def build_user_prompt(question: str, candidate_name: str, context: str = "",
 def qtype_for_question(question: str) -> str:
     """Heuristic question-type detection without an LLM call.
 
-    Returns one of: conceptual, coding, behavioral, debugging, sql, default.
+    Returns one of: conceptual, coding, behavioral, debugging, sql.
     Used to pick length targets, RAG depth, temperature, and system prompt.
     """
     q = (question or "").lower()
-    if any(k in q for k in ("select ", "insert ", "update ", "delete ",
-                            "join", "where ", "group by", "order by",
-                            "index", "query", "database", "schema", "table")):
-        return "sql"
-    if any(k in q for k in ("implement", "write code", "function",
-                            "algorithm", "complexity", "big o",
-                            "time complexity", "space complexity",
-                            "code example", "snippet", "recursion",
-                            "data structure", "array", "linked list",
-                            "sorting", "searching", "debug", "pointer",
-                            "stack overflow", "segmentation fault")):
-        return "coding"
-    if any(k in q for k in ("fix", "error", "exception", "bug", "crash",
-                            "not working", "why does it fail", "root cause",
-                            "segfault", "race condition", "deadlock")):
+    if re.search(r"\b(tell me about yourself|describe a time|tell me about a time|"
+                 r"why should we hire|your (strengths?|weakness(?:es)?))\b", q):
+        return "behavioral"
+    if re.search(r"\b(debug|fix|troubleshoot|not working|why does it fail|"
+                 r"root cause|segfault|segmentation fault|stack trace)\b", q):
         return "debugging"
-    if any(k in q for k in ("tell me about yourself", "strength", "weakness",
-                            "challenge", "conflict", "failure", "success",
-                            "why should we hire", "describe a time", "STAR")):
+    task = re.search(r"\b(write|show|give|implement|create|build|generate|code|"
+                     r"find|fetch|list|get|return|calculate|print)\b", q)
+    if re.search(r"\b(sql|query|queries|select|joins?|group by|order by)\b", q):
+        if task or re.search(r"\b(select .* from|sql to|query to)\b", q):
+            return "sql"
+    if re.search(r"\b(implement|write code|code example|snippet|reverse an? array)\b", q):
+        return "coding"
+    if task and re.search(r"\b(function|program|algorithm|array|linked list|code|class|method)\b", q):
+        return "coding"
+    if re.search(r"\b(challenge|conflict|failure|success)\b", q) and "you" in q:
         return "behavioral"
     return "conceptual"
