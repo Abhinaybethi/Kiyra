@@ -110,3 +110,26 @@ def trim_dangling_sentence(text: str) -> str:
         return text
     except Exception:  # noqa: BLE001 — formatting must never break a turn
         return text
+
+
+def live_answer(text: str, question: str, qtype: str, requires_code: bool) -> str:
+    """Label completed prose only. Never synthesize missing content."""
+    if (not text or requires_code or qtype not in ("conceptual", "behavioral")
+            or "```" in text or "~~~" in text):
+        return text
+    if re.match(r"^(Definition|Answer|Overview|Summary|Approach):?\s*\n", text):
+        return text
+    if qtype == "behavioral" or re.search(r"\b(your|yourself|you built)\b", question, re.I):
+        first, rest = "Answer", "Details"
+    elif re.search(r"\b(vs\.?|versus|compare|differences?|differentiate|differs?)\b", question, re.I):
+        first, rest = "Overview", "Key Differences"
+    elif re.match(r"\s*(what (is|are)|what's|define|explain)\b", question, re.I):
+        first, rest = "Definition", "Working Mechanism"
+    else:
+        first, rest = "Answer", "Explanation"
+    parts = re.split(r"\n\s*\n", text.strip(), maxsplit=1)
+    if len(parts) == 1:
+        parts = re.split(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])", parts[0], maxsplit=1)
+    if len(parts) == 1:
+        return "Answer\n" + parts[0]
+    return f"{first}\n{parts[0]}\n\n{rest}\n{parts[1]}"
