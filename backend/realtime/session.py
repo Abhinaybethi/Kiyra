@@ -69,7 +69,7 @@ from realtime.audio import (
     encode_wav_float32,
 )
 from realtime.memory import ContextBuilder, Resolution, RetrievalCache, SessionMemory, Turn
-from realtime.formatting import plain_answer, trim_dangling_sentence
+from realtime.formatting import live_answer, plain_answer, trim_dangling_sentence
 from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.prompts import realtime_system, qtype_for_question
@@ -1952,6 +1952,7 @@ class LiveSession:
                     "(provider returned no tokens — check LLM endpoint)"
                     % (request_id, question[:80])
                 )
+            answer = live_answer(answer, question, qtype, analysis.requires_code)
             perf.mark("generation_complete")
             perf.span("generation_ms", first_token_t or llm_call_t)
             self._answers_generated += 1
@@ -2325,6 +2326,7 @@ class LiveSession:
             if not abandoned and self._spec_released:
                 await self._flush_spec(request_id, spec_perf, llm_call_t)
                 answer = plain_answer("".join(self._spec_tokens))
+                answer = live_answer(answer, question, qtype, analysis.requires_code)
                 self._answers_generated += 1
                 spec_perf.mark("generation_complete")
                 spec_perf.span("generation_ms", first_token_at or llm_call_t)
