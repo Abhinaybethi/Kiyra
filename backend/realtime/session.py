@@ -69,6 +69,7 @@ from realtime.audio import (
     encode_wav_float32,
 )
 from realtime.memory import ContextBuilder, Resolution, RetrievalCache, SessionMemory, Turn
+from realtime.live_context import collect_context
 from realtime.formatting import live_answer, plain_answer, trim_dangling_sentence
 from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
@@ -1771,32 +1772,18 @@ class LiveSession:
             })
             self._set_state(RealtimeState.RETRIEVING_CONTEXT)
 
-            # Don't block LLM generation on RAG — wait only ~300ms for context.
-            # If RAG returns faster than LLM TTFT (~2-3s), we'll have context;
-            # otherwise proceed without it (non-fatal, answer still works).
-            try:
-                context, rag_note = await asyncio.wait_for(
-                    self._bounded_rag(
-                        question, resolution=resolution, perf=perf,
-                        top_k=per_type_top_k, max_context_chars=per_type_ctx_chars,
-                        qtype=qtype),
-                    timeout=0.3)
-            except asyncio.TimeoutError:
-                context, rag_note = "", "no-rag-fastpath"
+            context, rag_note, project_evidence = await collect_context(
+                self._bounded_rag(
+                    question, resolution=resolution, perf=perf,
+                    top_k=per_type_top_k, max_context_chars=per_type_ctx_chars,
+                    qtype=qtype),
+                self._github_evidence(
+                    resolution.resolved_question or question, analysis,
+                    resolution, match=project_match) if analysis.project_related else None,
+            )
             latency["rag_ms"] = perf.durations.get("rag_ms") or 0.0
             self._prefetch_context = None
             self._prefetch_question = None
-
-            # Project evidence (GitHub) — bounded, only when project-related.
-            project_evidence = ""
-            if analysis.project_related:
-                ev, gh_note, project_info = await self._github_evidence(
-                    resolution.resolved_question or question, analysis,
-                    resolution, match=project_match)
-                project_evidence = ev
-                if gh_note:
-                    rag_note = f"{rag_note}|{gh_note}"
-
             self._set_state(RealtimeState.GENERATING)
 
             memory = self._get_memory()
@@ -2202,24 +2189,15 @@ class LiveSession:
             })
             self._set_state(RealtimeState.RETRIEVING_CONTEXT)
 
-            # Don't block LLM generation on RAG — wait only ~300ms for context.
-            try:
-                context, rag_note = await asyncio.wait_for(
-                    self._bounded_rag(
-                        question, resolution=resolution, perf=spec_perf,
-                        top_k=per_type_top_k, max_context_chars=per_type_ctx_chars,
-                        qtype=qtype),
-                    timeout=0.3)
-            except asyncio.TimeoutError:
-                context, rag_note = "", "no-rag-fastpath"
-            project_evidence = ""
-            if analysis.project_related:
-                ev, gh_note, _pi = await self._github_evidence(
+            context, rag_note, project_evidence = await collect_context(
+                self._bounded_rag(
+                    question, resolution=resolution, perf=spec_perf,
+                    top_k=per_type_top_k, max_context_chars=per_type_ctx_chars,
+                    qtype=qtype),
+                self._github_evidence(
                     resolution.resolved_question or question, analysis,
-                    resolution, match=project_match)
-                project_evidence = ev
-                if gh_note:
-                    rag_note = f"{rag_note}|{gh_note}"
+                    resolution, match=project_match) if analysis.project_related else None,
+            )
             self._set_state(RealtimeState.GENERATING)
 
             memory = self._get_memory()
