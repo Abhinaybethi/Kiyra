@@ -476,25 +476,12 @@ _ANSWER_REQUIREMENTS_GENERAL = """\
 
 
 def _length_rule() -> str:
-    """Mode-specific length rule, restated where the model reads last.
+    """Echo the spoken target without overriding code requirements."""
+    from realtime.prompts import spoken_length
 
-    The block above only said "follow the length rules from the system prompt",
-    and a small local model ignored it: detailed mode produced a single
-    paragraph (~50-140 words) instead of the 150-220 word answer the mode
-    promises. The ANSWER REQUIREMENTS block is the final thing in the user
-    prompt, so the target length has to be spelled out here, not by reference.
-    """
-    mode = (settings.answer_mode or "short").lower()
-    if mode == "detailed":
-        return ("Length: detailed mode means 150-190 words. Cover a one-sentence "
-                "thesis, three bullets that each name a concrete mechanism, API "
-                "or number, one concrete example, and one trade-off. A "
-                "one-paragraph definition is NOT enough. Finish on a complete "
-                "sentence — a cut-off answer is a failed answer.")
-    if mode == "medium":
-        return ("Length: medium mode means 120-250 words: a thesis, 2-3 key "
-                "points and one concrete example.")
-    return "Length: short mode means 2-6 sentences and under 180 words."
+    target = spoken_length((settings.answer_mode or "detailed").lower())
+    return (f"For prose aim for {target}. Give one direct sentence, then a "
+            "blank line and supporting details. For code follow the system prompt.")
 
 
 def _answer_requirements(analysis=None) -> str:

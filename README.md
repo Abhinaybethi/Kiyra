@@ -18,7 +18,7 @@ A production-grade, local-first, free-first AI interview assistance platform for
 
 2. **Live Assistance Mode**
    - 3-panel low-cognitive-load live workspace:
-     - **Left**: Live microphone stream with real-time speech-to-text transcription via `faster-whisper`.
+     - **Left**: Windows WASAPI loopback capture of the interview's own playback (never the microphone), with real-time speech-to-text transcription via `faster-whisper`.
      - **Center**: Question detection & AI answer recommendations (STAR framing, technical trade-offs, supporting points).
      - **Right**: Candidate context, skills, projects, and manual trigger controls.
    - Heuristic question detection with mandatory manual "Generate Answer" trigger fallback.
@@ -106,8 +106,12 @@ uv run uvicorn main:app --reload --port 8000
 ```
 
 > **Desktop overlay:** you do NOT need to start the backend or Bonsai yourself.
-> `python desktop/stealth_overlay.py` checks `GET /health` first, launches the
-> backend automatically (hidden console, logged to
+> Always launch through `desktop/run_overlay.py`: it explicitly selects a Python
+> interpreter that has `pyaudiowpatch` (the backend venv deliberately does not),
+> validates the WASAPI loopback twin of the active playback endpoint, and refuses
+> to start if neither is available — it never falls back to a microphone.
+> `stealth_overlay.py` then checks `GET /health` first, launches the backend
+> automatically (hidden console, logged to
 > `%TEMP%\opencode\kiyra-backend.log`) if nothing is serving, waits for it to
 > become healthy, creates the live session, then opens the overlay.
 >
@@ -118,21 +122,26 @@ uv run uvicorn main:app --reload --port 8000
 > stopped by the overlay.
 >
 > ```bash
-> # one command — Bonsai + backend included
-> python desktop/stealth_overlay.py
+> # one command — audio runtime selected, Bonsai + backend included
+> python desktop/run_overlay.py
 >
-> # options
-> python desktop/stealth_overlay.py --api-url http://localhost:9000
-> python desktop/stealth_overlay.py --no-backend          # never start it
-> python desktop/stealth_overlay.py --no-model           # never start Bonsai
-> python desktop/stealth_overlay.py --startup-timeout 180
-> python desktop/stealth_overlay.py --stop-backend-on-exit
+> # options (passed through to the overlay)
+> python desktop/run_overlay.py --api-url http://localhost:9000
+> python desktop/run_overlay.py --no-backend          # never start it
+> python desktop/run_overlay.py --no-model           # never start Bonsai
+> python desktop/run_overlay.py --startup-timeout 180
+> python desktop/run_overlay.py --stop-backend-on-exit
+>
+> # local dev only: skip the wizard when the backend reports dev_bypass=true
+> # (ignored entirely against a strict SMTP backend)
+> python desktop/run_overlay.py --skip-setup
 > ```
 >
 > By default both are left running when the overlay closes (keep-warm), so the
 > next start is instant. `--stop-backend-on-exit` stops them and frees the GPU.
 >
-> Environment overrides: `KIYRA_API_URL`, `KIYRA_BACKEND_PYTHON`,
+> Environment overrides: `KIYRA_DESKTOP_PYTHON` (audio-capable interpreter),
+> `KIYRA_API_URL`, `KIYRA_BACKEND_PYTHON`,
 > `KIYRA_BACKEND_STARTUP_TIMEOUT`, `KIYRA_STOP_BACKEND_ON_EXIT`.
 > An already-running backend is reused, never restarted, and never killed on
 > exit (only a backend this script started, and only with
@@ -149,7 +158,28 @@ npm install
 npm run dev
 ```
 
-Visit **http://localhost:3000** to start practicing!
+### 4. Sign-in (required)
+
+Kiyra signs you in with a real email one-time code — there is no console fallback,
+no code in API responses, and no way to skip sign-in. Before starting the backend,
+copy `.env.example` to `backend/.env` and set:
+
+- `AUTH_OTP_SECRET` — generate once with
+  `python -c "import secrets; print(secrets.token_urlsafe(48))"` and keep it
+  stable so codes remain valid across backend restarts.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` —
+  a real SMTP account (Gmail requires an App Password, not your login password).
+
+OTP endpoints return HTTP 503 until SMTP is configured. The desktop overlay asks
+for a fresh email code on every launch; the web app sends you to `/login` when
+its bearer token expires. Every API and WebSocket route except the sign-in
+challenges and `/health` requires that token.
+
+For offline local development only, set `KIYRA_DEV_AUTH_BYPASS=true` in
+`backend/.env` to skip sign-in entirely. This removes **all** authentication —
+never enable it on a backend reachable by anyone else.
+
+Visit **http://localhost:3000** to sign in and start practicing!
 
 ---
 
@@ -177,5 +207,7 @@ uv run pytest tests/ -v
 ## 🔒 Security & Privacy
 
 - **100% Local-First**: Your resume, job descriptions, and interview audio recordings never leave your machine by default.
+- **Email-only sign-in**: A one-time code delivered over real SMTP is the only way to get a session. No development backdoor, console code, or stored-token auto-login.
+- **Bearer tokens everywhere**: All API and WebSocket routes (except sign-in challenges and `/health`) reject unauthenticated requests.
 - **Path Traversal & File Validation**: Uploads are sanitized and restricted to safe extensions (`.pdf`, `.docx`, `.txt`) up to 10MB.
 - **Zero Committed Secrets**: All credentials and custom provider URLs are managed via `.env`.

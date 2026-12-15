@@ -63,6 +63,12 @@ LONG_PTR = ctypes.c_ssize_t
 DESIGN_WIDTH = 960
 DESIGN_HEIGHT = 760
 
+# Startup preset. The overlay opens compact on every launch; the Settings
+# dialog can still switch to Normal/Large for the current session.
+DEFAULT_SIZE_PRESET = "compact"
+PANEL_MIN_WIDTH = 640
+PANEL_MIN_HEIGHT = 420
+
 # Placeholder shown in the manual "Ask" field when empty (reference wording).
 ASK_PLACEHOLDER = "Ask any question manually …"
 
@@ -318,10 +324,20 @@ class StealthOverlayApp:
                  backend_launcher: "BackendLauncher | None" = None,
                  model_launcher: "ModelServerLauncher | None" = None,
                  listening_mode: bool = True,
-                 auto_start_listening: bool = True):
+                 auto_start_listening: bool = True,
+                 auth_token: Optional[str] = None,
+                dev_bypass: bool = False):
         self.root = root
         self.api_url = api_url.rstrip("/")
         self.session_id = session_id
+        # Opaque bearer token from the freshly verified email OTP. Every REST
+        # call and the live WebSocket attach it; without a valid session the
+        # backend rejects the request before it reaches the audio pipeline.
+        self.auth_token = auth_token
+        # Local dev bypass: REST and WS accept unauthenticated requests. Without
+        # this flag an empty token used to skip WS entirely, so no loopback audio
+        # ever reached the backend and SEND fell back to a slow HTTP answer.
+        self.dev_bypass = bool(dev_bypass)
         # Interview Listening Mode switches (Phase 5.4).
         self._want_listening_mode = bool(listening_mode)
         self._want_auto_start = bool(auto_start_listening)
@@ -411,7 +427,7 @@ class StealthOverlayApp:
         self._features_panel = None
         self._recording = False
         self._large_panel = False
-        self._size_preset = "normal"
+        self._size_preset = DEFAULT_SIZE_PRESET
         self._size_btns = {}
         self._mini_win = None
         self._mini_pos = None
@@ -426,11 +442,23 @@ class StealthOverlayApp:
         self._init_styles()
         self.root.withdraw()
         self._build_ui()
+        self._fit_bars()  # compact preset needs the narrower audio selector
         self._realize_window()
         self._bind_shortcuts()
         self._populate_devices()
 
         print("[Stealth] Initialized. Press F9 to toggle visibility, F10 for click-through.")
+
+    def _auth_headers(self, extra: Optional[dict] = None) -> dict:
+        """Headers for a protected backend request.
+
+        The token comes from the completed OTP wizard — it is never read from
+        disk, so a previous launch cannot authenticate this one.
+        """
+        headers = dict(extra or {})
+        if self.auth_token:
+            headers["Authorization"] = f"Bearer {self.auth_token}"
+        return headers
 
     # ─────────────────────────────────────────────────────────────────────────
     # Window & UI
@@ -445,7 +473,11 @@ class StealthOverlayApp:
         except Exception:
             dpi = 96
         self._ui_scale = dpi / 96.0
-        w, h = int(DESIGN_WIDTH * self._ui_scale), int(DESIGN_HEIGHT * self._ui_scale)
+        factor = self._SIZE_FACTORS[self._size_preset]
+        w = max(int(PANEL_MIN_WIDTH * self._ui_scale),
+                int(DESIGN_WIDTH * factor * self._ui_scale))
+        h = max(int(PANEL_MIN_HEIGHT * self._ui_scale),
+                int(DESIGN_HEIGHT * factor * self._ui_scale))
         try:
             sw = self.root.winfo_screenwidth()
         except Exception:
@@ -463,7 +495,8 @@ class StealthOverlayApp:
         # only the answer CONTENT inside it scrolls — long answers cannot
         # resize the window because the pinned geometry wins over children.
         self.root.resizable(False, False)
-        self.root.minsize(int(640 * self._ui_scale), int(420 * self._ui_scale))
+        self.root.minsize(int(PANEL_MIN_WIDTH * self._ui_scale),
+                          int(PANEL_MIN_HEIGHT * self._ui_scale))
         self.root.attributes("-topmost", True)
         self.root.configure(bg="#0c1114")
         # Tool-window style FIRST, before the window is ever deiconified: this
@@ -1351,7 +1384,8 @@ class StealthOverlayApp:
         ).encode("utf-8") + shot.image_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
         req = urllib.request.Request(
             f"{self.api_url}/api/vision/extract", data=body,
-            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            headers=self._auth_headers({
+                "Content-Type": f"multipart/form-data; boundary={boundary}"}),
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=90) as resp:
@@ -1859,19 +1893,27 @@ class StealthOverlayApp:
             self._render_sys_audio_state()
             return False
 
+        retry_delay = 2.0  # seconds between attempts while capture is down
+
         try:
             monitor = WASAPIDeviceMonitor()
+            forget = getattr(monitor, "forget", lambda: None)
             monitor.changed(self.loopback_device)  # baseline (already validated)
+            retry_at = 0.0
             if not _start_for(self.loopback_device):
-                print("[AUDIO_CAPTURE] loopback_start_failed")
-                _status("WASAPI loopback unavailable")
-                return
+                print("[AUDIO_CAPTURE] loopback_start_failed (will retry)")
+                _status("WASAPI loopback unavailable — retrying")
+                forget()
+                retry_at = time.monotonic() + retry_delay
 
             print(f"[AUDIO_QUEUE] sender queue max={self._audio_queue.maxsize} frames")
             while not self._stop_event.wait(MONITOR_INTERVAL_SECONDS):
                 current = monitor.poll()
+                if capture is None and time.monotonic() < retry_at:
+                    continue
                 if not monitor.changed(current):
                     continue
+                retry_at = 0.0
                 old_key = (capture.endpoint_key() if capture else None)
                 new_key = (int(current["index"]), str(current["name"])) if current else None
                 if current is None:
@@ -1895,14 +1937,24 @@ class StealthOverlayApp:
                     self._last_loop = current
                     self._loop_name = f"WASAPI Loopback: {current['name']}"
                     self._loop_choice = self._loop_name
-                    self._sync_sys_audio_selector()
+                    # Endpoint changes are detected on the capture thread: Tk
+                    # widgets may only be touched on the main thread.
+                    safe_after = getattr(self, "_safe_after", None)
+                    if safe_after is not None:
+                        safe_after(self._sync_sys_audio_selector)
+                    else:
+                        self._sync_sys_audio_selector()
                     if _start_for(current):
                         print("[AUDIO_LOOPBACK] reinitialized endpoint=%r" % current["name"])
                     else:
                         _status("Loopback reinit failed")
+                        forget()
+                        retry_at = time.monotonic() + retry_delay
                 else:
                     self._loopback_active = False
                     _status("Loopback endpoint invalid")
+                    forget()
+                    retry_at = time.monotonic() + retry_delay
         except Exception as e:
             print(f"[Capture] Error: {e}")
         finally:
@@ -1951,13 +2003,22 @@ class StealthOverlayApp:
 
     async def _ws_main(self):
         """Main WebSocket loop with reconnect."""
+        if not self.auth_token and not getattr(self, "dev_bypass", False):
+            self._ui_set_status("Sign in required", ok=False)
+            return
         url = self.api_url.replace("http://", "ws://").replace("https://", "wss://")
         url += f"/api/interviews/{self.session_id}/ws"
+        # websockets >=14 renamed extra_headers → additional_headers. The
+        # bearer token is mandatory unless the backend reports dev_bypass.
+        connect_kwargs = {"max_size": None}
+        if self.auth_token:
+            connect_kwargs["additional_headers"] = {
+                "Authorization": f"Bearer {self.auth_token}"}
 
         backoff = 1.0
         while not self._stop_event.is_set():
             try:
-                async with websockets.connect(url, max_size=None) as ws:
+                async with websockets.connect(url, **connect_kwargs) as ws:
                     self.websocket = ws
                     self.ws_connected = True
                     self._ui_set_status("Connected ✓", ok=True)
@@ -2580,8 +2641,8 @@ class StealthOverlayApp:
         if not origin:
             return
         x0, y0, w0, h0 = origin
-        w = max(int(640 * self._ui_scale), w0 + (e.x_root - x0))
-        h = max(int(420 * self._ui_scale), h0 + (e.y_root - y0))
+        w = max(int(PANEL_MIN_WIDTH * self._ui_scale), w0 + (e.x_root - x0))
+        h = max(int(PANEL_MIN_HEIGHT * self._ui_scale), h0 + (e.y_root - y0))
         try:
             self.root.geometry(f"{w}x{h}")
         except Exception:
@@ -2604,8 +2665,10 @@ class StealthOverlayApp:
         if preset not in self._SIZE_FACTORS:
             preset = "normal"
         f = self._SIZE_FACTORS[preset]
-        w = max(int(640 * self._ui_scale), int(DESIGN_WIDTH * f * self._ui_scale))
-        h = max(int(420 * self._ui_scale), int(DESIGN_HEIGHT * f * self._ui_scale))
+        w = max(int(PANEL_MIN_WIDTH * self._ui_scale),
+                int(DESIGN_WIDTH * f * self._ui_scale))
+        h = max(int(PANEL_MIN_HEIGHT * self._ui_scale),
+                int(DESIGN_HEIGHT * f * self._ui_scale))
         try:
             self.root.geometry(f"{w}x{h}")
             self._size_preset = preset
@@ -3310,7 +3373,8 @@ class StealthOverlayApp:
                               "session_id": self.session_id}).encode()
         req = _ur.Request(
             f"{self.api_url}/api/interviews/suggest-answer", data=payload,
-            headers={"Content-Type": "application/json"}, method="POST"
+            headers=self._auth_headers({"Content-Type": "application/json"}),
+            method="POST"
         )
         with _ur.urlopen(req, timeout=90) as resp:
             data = json.loads(resp.read())
@@ -3370,7 +3434,8 @@ class StealthOverlayApp:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _create_live_session(api_url: str,
-                         job_description_id: Optional[int] = None) -> int:
+                         job_description_id: Optional[int] = None,
+                         auth_token: Optional[str] = None) -> int:
     """Create a live interview session via REST and return its id."""
     url = f"{api_url}/api/interviews"
     payload = {
@@ -3382,9 +3447,12 @@ def _create_live_session(api_url: str,
     }
     if job_description_id:
         payload["job_description_id"] = job_description_id
+    headers = {"Content-Type": "application/json"}
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST"
     )
     with urllib.request.urlopen(req, timeout=5) as resp:
@@ -3475,12 +3543,10 @@ def _parse_args(argv):
         # Start collapsed into the 56x56 bubble so the overlay can listen and
         # answer without covering the desktop (click the bubble to expand).
         "start_hidden": _env_flag("KIYRA_OVERLAY_HIDDEN", False),
-        # Skip the pre-flight setup wizard (sign in → job description →
-        # instructions). Hide mode always skips it so a background run never
-        # pops a window over the desktop.
-        "skip_setup": _env_flag("KIYRA_SKIP_SETUP", False),
-        # Force the wizard open even in hide mode (explicit --setup).
-        "force_setup": False,
+        # Local automation convenience. Honoured ONLY when the live backend
+        # reports KIYRA_DEV_AUTH_BYPASS; strict SMTP sign-in always shows the
+        # wizard. See `_dev_setup_for_skip`.
+        "skip_setup": False,
     }
     # Drop the script path when argv came from sys.argv (argv[0] always ends
     # in .py; no real flag does).
@@ -3518,12 +3584,12 @@ def _parse_args(argv):
             opts["start_hidden"] = True
             i += 1
         elif flag in ("--skip-setup", "--no-setup"):
+            # Still only a request: main() verifies the backend's dev-bypass
+            # flag before honouring it. In strict mode the wizard always runs.
             opts["skip_setup"] = True
-            opts["force_setup"] = False
             i += 1
         elif flag == "--setup":
-            opts["skip_setup"] = False
-            opts["force_setup"] = True
+            print("[Args] --setup is redundant: the sign-in wizard always runs.")
             i += 1
         elif flag in ("-h", "--help"):
             print("usage: python stealth_overlay.py [--api-url URL] "
@@ -3531,12 +3597,44 @@ def _parse_args(argv):
                   "[--startup-timeout SECONDS] "
                   "[--stop-backend-on-exit | --keep-backend] "
                   "[--auto-detect] [--no-auto-start-listening] "
-                  "[--hidden] [--skip-setup | --setup]")
+                  "[--hidden]  (email OTP sign-in is always required)")
             sys.exit(0)
         else:
             print(f"[Args] ignoring unknown argument: {args[i]}")
             i += 1
     return opts
+
+
+def _dev_setup_for_skip(api_url: str) -> Optional[dict]:
+    """Synthesize setup data for `--skip-setup` ONLY in local dev-bypass mode.
+
+    The decision is made from the live backend, never from a file or environment
+    variable on the desktop side, so an accidental `--skip-setup` against a
+    strict backend cannot remove email OTP verification.
+    """
+    try:
+        with urllib.request.urlopen(
+                f"{api_url.rstrip('/')}/api/auth/status", timeout=3) as resp:
+            status = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as exc:  # noqa: BLE001 - strict fallback is always safe
+        print(f"[Setup] --skip-setup ignored (status check failed: {exc})")
+        return None
+    if not isinstance(status, dict) or not status.get("dev_bypass"):
+        print("[Setup] --skip-setup ignored: strict SMTP authentication is active")
+        return None
+    print("[Setup] --skip-setup honoured: backend has local dev auth bypass")
+    return {
+        "dev_bypass": True,
+        "auth_token": None,
+        "username": "local",
+        "account": {
+            "full_name": "Local Developer",
+            "email": "dev@localhost",
+            "phone": "",
+            "is_verified": True,
+        },
+        "job_description_id": None,
+    }
 
 
 def main(argv=None):
@@ -3593,17 +3691,18 @@ def main(argv=None):
               f"          Log: {launcher.log_path if launcher else ''}")
         return 1
 
-    # 2. Pre-flight setup: sign in → job description → instructions. Hide mode
-    #    and automation skip it so a background run never pops a window over
-    #    the desktop.
+    # 2. Pre-flight setup: sign in → job description → instructions. Always
+    #    runs — every launch needs a fresh email OTP unless the backend has
+    #    explicitly enabled the local KIYRA_DEV_AUTH_BYPASS flag. In hidden
+    #    mode the wizard is placed off-screen. `--skip-setup` is honoured only
+    #    after the backend itself confirms that local bypass is active.
     root = tk.Tk()
     root.withdraw()
-    from setup_wizard import run_setup_wizard
-    setup = run_setup_wizard(
-        root, api_url,
-        skip=opts["skip_setup"] or (opts["start_hidden"]
-                                    and not opts["force_setup"]),
-        force=opts["force_setup"])
+    setup = _dev_setup_for_skip(api_url) if opts["skip_setup"] else None
+    if setup is None:
+        from setup_wizard import run_setup_wizard
+        setup = run_setup_wizard(
+            root, api_url, offscreen=True if opts["start_hidden"] else None)
     if setup is None:
         print("[Setup] Cancelled — exiting.")
         try:
@@ -3611,6 +3710,16 @@ def main(argv=None):
         except Exception:
             pass
         return 1
+    auth_token = setup.get("auth_token")
+    if not auth_token and not setup.get("dev_bypass"):
+        print("[Setup] No session token — exiting. Finish email verification.")
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        return 1
+    if not auth_token:
+        print("[Setup] Local dev auth bypass is on — running without a token.")
     account = setup.get("account") or {}
     print(f"[Setup] user={setup.get('username')} "
           f"email={account.get('email') or '—'} "
@@ -3623,7 +3732,8 @@ def main(argv=None):
     for attempt in range(5):
         try:
             session_id = _create_live_session(
-                api_url, job_description_id=setup.get("job_description_id"))
+                api_url, job_description_id=setup.get("job_description_id"),
+                auth_token=auth_token)
             print(f"[Session] Created session {session_id}")
             break
         except Exception as e:
@@ -3641,7 +3751,9 @@ def main(argv=None):
         backend_launcher=launcher if opts["stop_on_exit"] else None,
         model_launcher=model_launcher if opts["stop_on_exit"] else None,
         listening_mode=opts["listening_mode"],
-        auto_start_listening=opts["auto_start_listening"])
+        auto_start_listening=opts["auto_start_listening"],
+        auth_token=auth_token,
+        dev_bypass=bool(setup.get("dev_bypass")))
     if opts.get("start_hidden"):
         # Collapse into the 56x56 bubble right after the window paints, so the
         # overlay runs (listening + answering) without covering the desktop.
