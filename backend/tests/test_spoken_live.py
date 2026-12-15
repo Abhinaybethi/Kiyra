@@ -1,0 +1,47 @@
+import unittest
+
+from realtime.formatting import live_answer, plain_answer
+from realtime.prompts import qtype_for_question, realtime_system
+
+
+class SpokenLiveTests(unittest.TestCase):
+    def test_routing(self):
+        for question, expected in [
+            ("What is a database index?", "conceptual"),
+            ("What is a JavaScript function?", "conceptual"),
+            ("What is error handling?", "conceptual"),
+            ("Compare inner join and left join", "conceptual"),
+            ("Write a query to find duplicates", "sql"),
+            ("Write a function to reverse a string", "coding"),
+            ("How do I fix a broken query?", "debugging"),
+            ("Describe a time you fixed a bug", "behavioral"),
+        ]:
+            with self.subTest(question=question):
+                self.assertEqual(qtype_for_question(question), expected)
+
+    def test_spoken_length(self):
+        for mode, target in (("short", "2-4 sentences"), ("medium", "70-110 words"),
+                             ("detailed", "150-190 words")):
+            self.assertIn(target, realtime_system(mode))
+        self.assertIn("CODING QUESTION OVERRIDE", realtime_system("short", requires_code=True))
+
+    def test_definition(self):
+        text = plain_answer("**Node.js** runs JavaScript. It uses V8.")
+        self.assertEqual(live_answer(text, "What is Node.js?", "conceptual", False),
+                         "Definition\nNode.js runs JavaScript.\n\nWorking Mechanism\nIt uses V8.")
+
+    def test_comparison(self):
+        text = "They handle different tasks.\n\nExpress provides routing."
+        out = live_answer(text, "Node.js vs Express", "conceptual", False)
+        self.assertIn("\n\nKey Differences\n", out)
+        self.assertEqual(out, live_answer(out, "Node.js vs Express", "conceptual", False))
+
+    def test_no_invented_details(self):
+        self.assertEqual(live_answer("I used Python.", "Why?", "behavioral", False),
+                         "Answer\nI used Python.")
+        self.assertEqual(live_answer("", "", "conceptual", False), "")
+
+    def test_code_preserved(self):
+        for text, required in [("```python\n# Keep this\npass\n```", False),
+                               ("Use a loop. Iterate once.", True)]:
+            self.assertEqual(live_answer(text, "", "conceptual", required), text)
