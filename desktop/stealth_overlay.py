@@ -653,42 +653,33 @@ class StealthOverlayApp:
             print(f"[Stealth] Could not apply shell styles: {e}")
             return None
 
-    def _apply_stealth_affinity(self):
+    def _apply_stealth_affinity(self, window=None):
         """Hide window from screenshots on Windows.
 
-        SetWindowDisplayAffinity must target a REAL top-level window handle
-        and we verify it actually stuck via GetWindowDisplayAffinity; if not,
-        we retry every candidate handle (Tk client, its parent frame). Some
-        capture APIs bypass it, but this covers OBS / Teams / Meet / ShareX.
+        Each Tk top-level needs its own verified setting after mapping.
         """
         try:
             if sys.platform != "win32":
                 return
             WDA_EXCLUDEFROMCAPTURE = 17
-            WDA_NONE = 0
+            from ctypes import wintypes
             user32 = ctypes.windll.user32
-            clients = [
-                self.root.winfo_id(),
-                user32.GetParent(self.root.winfo_id()),
-                user32.GetAncestor(self.root.winfo_id(), 2),  # GA_ROOT
-            ]
-            applied = False
-            for hwnd in dict.fromkeys(h for h in clients if h):
-                ok = user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
-                if not ok:
-                    continue
-                cur = ctypes.c_uint32(0)
-                user32.GetWindowDisplayAffinity(hwnd, ctypes.byref(cur))
-                if cur.value == WDA_EXCLUDEFROMCAPTURE:
-                    if not self._affinity_reported:
-                        print(f"[Stealth] Capture exclusion ACTIVE on hwnd={hwnd:#x}")
-                        self._affinity_reported = True
-                    applied = True
-                    ctypes.windll.user32.InvalidateRect(hwnd, None, True)
-                    break
-            if not applied:
-                print("[Stealth] WARNING: screen-capture exclusion could not be verified.",
-                      "The overlay may be visible in screenshots.")
+            target = self.root if window is None else window
+            label = "overlay" if target is self.root else "bubble"
+            hwnd = toplevel_hwnd(target.winfo_id())
+            current = wintypes.DWORD()
+            if (hwnd and user32.SetWindowDisplayAffinity(
+                    wintypes.HWND(hwnd), WDA_EXCLUDEFROMCAPTURE)
+                    and user32.GetWindowDisplayAffinity(
+                        wintypes.HWND(hwnd), ctypes.byref(current))
+                    and current.value == WDA_EXCLUDEFROMCAPTURE):
+                if label == "bubble" or not self._affinity_reported:
+                    print(f"[Stealth] Capture exclusion ACTIVE on hwnd={hwnd:#x} ({label})")
+                if label == "overlay":
+                    self._affinity_reported = True
+                user32.InvalidateRect(wintypes.HWND(hwnd), None, True)
+                return
+            print(f"[Stealth] WARNING: {label} may be visible in screenshots.")
         except Exception as e:
             print(f"[Stealth] Could not set affinity: {e}")
 
@@ -2799,6 +2790,8 @@ class StealthOverlayApp:
             btn.bind("<Button-1>", self._mini_drag_start)
             btn.bind("<B1-Motion>", self._mini_drag_move)
             btn.bind("<ButtonRelease-1>", self._mini_drag_end)
+            mini.bind("<Map>", lambda event: self._apply_stealth_affinity(mini)
+                      if event.widget is mini else None, add="+")
             self._mini_win = mini
             self._mini_btn = btn
             self.root.after(20, self._finalize_mini)
@@ -2830,6 +2823,12 @@ class StealthOverlayApp:
         except Exception:
             pass
 
+        finally:
+            # Recheck after applying the native window region.
+            mini = self._mini_win
+            if mini is not None and mini.winfo_exists():
+                self._apply_stealth_affinity(mini)
+
     def _restore_mini(self, _e=None):
         try:
             if self._mini_win is not None and self._mini_win.winfo_exists():
@@ -2843,6 +2842,7 @@ class StealthOverlayApp:
             if self._mini_pos is not None:
                 self.root.geometry(f"+{self._mini_pos[0]}+{self._mini_pos[1]}")
             self._apply_stealth_window_styles(reason="mini-restore")
+            self._apply_stealth_affinity()
         except Exception as e:
             print(f"[UI] mini restore failed: {e}")
 
