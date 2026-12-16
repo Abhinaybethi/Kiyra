@@ -398,7 +398,7 @@ class StealthOverlayApp:
         # scrollregion / auto-scroll run once per idle pass, never per token.
         self._answer_reflow_pending = False
         # Bottom-tracking: auto-scroll only while the user sits at the bottom.
-        self._answer_scroll_pinned = True
+        self._answer_scroll_pinned = False
         # UI-side latency metrics (monotonic).
         self._perf_started = None            # answer_generation_started
         self._perf_first_chunk_recv = None   # ws recv time of first chunk
@@ -423,7 +423,7 @@ class StealthOverlayApp:
         self._timer_running = False
         self._timer_after_id = None
         self._timer_started_at = 0.0
-        self._features_open = True
+        self._features_open = False
         self._features_panel = None
         self._recording = False
         self._large_panel = False
@@ -757,7 +757,7 @@ class StealthOverlayApp:
         self.lbl_sysled = tk.Label(bar1, text="●", bg=self.panel_bg,
                                    fg=self.text_secondary, font=(self.font_family, _fs(10)))
         self.lbl_sysled.pack(side=tk.LEFT)
-        self.cmb_sys_audio = ttk.Combobox(bar1, state="readonly", width=30,
+        self.cmb_sys_audio = ttk.Combobox(bar1, state="readonly", width=16,
                                           font=(self.font_family, _fs(9)))
         self.cmb_sys_audio.pack(side=tk.LEFT, padx=(4, 8))
         self.cmb_sys_audio.bind("<<ComboboxSelected>>", self._on_sys_audio_selected)
@@ -839,7 +839,7 @@ class StealthOverlayApp:
         live_wrap.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8)
 
         self.txt_live = tk.Text(
-            live_wrap, height=4, bg=self.card_bg, fg=self.text_primary,
+            live_wrap, height=2, width=1, bg=self.card_bg, fg=self.text_primary,
             font=(self.font_family, _fs(9)), wrap=tk.WORD, relief=tk.FLAT,
             borderwidth=0, padx=10, pady=6, highlightthickness=1,
             highlightbackground=self.border_color, highlightcolor=self.border_color)
@@ -848,7 +848,7 @@ class StealthOverlayApp:
         self.txt_live.config(state=tk.DISABLED)
 
         # Vertical scrollbar for lengthy transcripts — otherwise long questions
-        # get cut off at height=4 and the user can never read the tail.
+        # get cut off at height=2 and the user can never read the tail.
         live_scroll = tk.Scrollbar(live_wrap, orient=tk.VERTICAL,
                                    command=self.txt_live.yview,
                                    bg=self.card_bg, highlightthickness=0)
@@ -856,20 +856,22 @@ class StealthOverlayApp:
         self.txt_live.configure(yscrollcommand=live_scroll.set)
         self._live_scroll = live_scroll
 
-        # Mode tabs kept for compatibility (required by tests) but never shown;
-        # the practice panel is a single always-visible layout.
+        # Retain mode state for the Ask shortcut and screenshot flow.
         self.tab_latest = self._btn(bar2, "Latest", lambda: self._switch_tab(False))
         self.tab_manual = self._btn(bar2, "Ask manually", lambda: self._switch_tab(True))
 
         # ─── Bar 3: history nav · manual input · send · clear ──────────────────
         manual = tk.Frame(overlay, bg=self.panel_bg)
-        manual.pack(fill=tk.X, padx=10, pady=(8, 0))
+        self.btn_ask = self._btn(bar2, "Ask", self._toggle_ask, padx=7)
+        self.btn_ask.pack(side=tk.RIGHT, before=self.btn_send, padx=(4, 0))
+        footer = tk.Frame(overlay, bg=self.panel_bg)
+        self._footer = footer
         self._manual_frame = manual
 
-        self.btn_mhist_up = self._btn(manual, "←", self._history_prev,
+        self.btn_mhist_up = self._btn(footer, "←", self._history_prev,
                                       font_size=11, padx=12, pady=5)
         self.btn_mhist_up.pack(side=tk.LEFT)
-        self.btn_mhist_down = self._btn(manual, "→", self._history_next,
+        self.btn_mhist_down = self._btn(footer, "→", self._history_next,
                                         font_size=11, padx=12, pady=5)
         self.btn_mhist_down.pack(side=tk.LEFT, padx=(8, 0))
 
@@ -883,6 +885,7 @@ class StealthOverlayApp:
         self.entry_manual.insert(0, ASK_PLACEHOLDER)
         self.entry_manual.bind("<Return>", lambda e: self.send_manual_question())
         self.entry_manual.bind("<FocusIn>", self._entry_focus_in)
+        self.entry_manual.bind("<Escape>", lambda e: self._switch_tab(False))
 
         self.btn_clear_manual = self._btn(manual, "✕", self.clear_inputs,
                                           font_size=11, padx=12, pady=5)
@@ -895,7 +898,7 @@ class StealthOverlayApp:
         # ─── Body panel: answer · features (no "Practice session" header) ──────
         panel = tk.Frame(overlay, bg=self.panel_bg, highlightthickness=1,
                          highlightbackground=self.border_color)
-        panel.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        panel.pack(fill=tk.BOTH, expand=True, padx=10, pady=(5, 0))
         self._panel = panel
 
         # ─── Listening-mode slot (state/topic/history/memory) ─────────────────
@@ -910,11 +913,12 @@ class StealthOverlayApp:
         self.lbl_inference = tk.Label(panel, text="", bg=self.panel_bg,
                                       fg=self.text_secondary, font=(self.font_family, _fs(8)),
                                       anchor="e")
-        self.lbl_inference.pack(fill=tk.X, padx=14)
+
 
         ans_container = tk.Frame(panel, bg=self.card_bg, highlightthickness=1,
                                  highlightbackground=self.border_color)
-        ans_container.pack(fill=tk.BOTH, expand=True, padx=14, pady=(4, 8))
+        self._answer_container = ans_container
+        ans_container.pack(fill=tk.BOTH, expand=True)
         sec_scroll = tk.Scrollbar(ans_container)
         sec_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.ans_canvas = tk.Canvas(ans_container, bg=self.card_bg,
@@ -940,25 +944,15 @@ class StealthOverlayApp:
         # ─── Features cheat-sheet (real controls; toggled by btn_features) ─────
         self._features_panel = tk.Frame(panel, bg=self.panel_bg)
         self._build_features_panel()
-        self._features_panel.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 10))
+
 
         # ─── Footer: status + capture controls + features toggle ───────────────
-        footer = tk.Frame(overlay, bg=self.panel_bg)
-        footer.pack(fill=tk.X, padx=10, pady=(0, 8), before=self._panel)
-
-        # Visible shortcut hint strip — reminds the user of the most important
-        # global hotkeys without opening the Features panel.
-        self.lbl_shortcuts = tk.Label(
-            footer,
-            text="⌨ F9 show/hide  •  F10 click-through  •  Shift+Alt+A ask  •  "
-                 "Shift+Alt+D clear  •  Shift+Alt+S screenshot  •  Shift+Alt+H bubble",
-            bg=self.panel_bg, fg=self.text_secondary, font=(self.font_family, _fs(8)))
-        self.lbl_shortcuts.pack(side=tk.LEFT)
-
+        footer.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=3, before=panel)
+        # The shortcut list stays accessible in Features.
         self.lbl_capture = tk.Label(
             footer, text="Ready", bg=self.panel_bg, fg=self.text_secondary,
             font=(self.font_family, _fs(8)))
-        self.lbl_capture.pack(side=tk.LEFT, padx=(20, 0))
+
 
         self.btn_start = self._btn(footer, "▶ Start", self.start_capture,
                                    bg="#12351f", fg=self.accent_color, font_size=8,
@@ -972,7 +966,7 @@ class StealthOverlayApp:
                                       font_size=8, padx=8, pady=3)
         self.btn_features.pack(side=tk.RIGHT, padx=(4, 0))
 
-        # Manual row is always visible in this layout.
+        self.lbl_capture.pack(side=tk.LEFT, padx=6)
         self._set_tab_active(False)
 
     def _build_features_panel(self):
@@ -1107,14 +1101,19 @@ class StealthOverlayApp:
     # Tab / Input Switching
     # ─────────────────────────────────────────────────────────────────────────
 
-    def _switch_tab(self, manual: bool):
-        """Set the active input mode.
+    def _toggle_ask(self):
+        if self._manual_mode:
+            self._switch_tab(False)
+        else:
+            self.focus_ask()
 
-        The practice panel uses a single always-visible layout (per the spec),
-        so switching modes only updates the flag and the tab affordances — the
-        manual row and answer area stay mounted.
-        """
+    def _switch_tab(self, manual: bool):
         self._manual_mode = manual
+        if manual:
+            self._manual_frame.pack(fill=tk.X, padx=10, pady=(4, 0), before=self._footer)
+        else:
+            self._manual_frame.pack_forget()
+        self.btn_ask.config(text="Close" if manual else "Ask")
         self._set_tab_active(manual)
 
     def _set_tab_active(self, manual: bool):
@@ -1437,13 +1436,15 @@ class StealthOverlayApp:
                     self.btn_screenshot.config(state=tk.NORMAL, text="📸 Screenshot")
                 except Exception:
                     pass
+            self.lbl_inference.pack(side=tk.TOP, fill=tk.X, padx=6, before=(
+                self._features_panel if self._features_open else self._answer_container))
             self.lbl_inference.config(text=f"⚠ Screenshot failed: {message[:48]}")
             try:
                 if getattr(self, "_inf_clear_task", None):
                     self.root.after_cancel(self._inf_clear_task)
             except Exception:
                 pass
-            self._inf_clear_task = self.root.after(8000, lambda: self.lbl_inference.config(text=""))
+            self._inf_clear_task = self.root.after(8000, self.lbl_inference.pack_forget)
         self._safe_after(cb)
 
     # ─────────────────────────────────────────────────────────────────────────
@@ -1556,22 +1557,25 @@ class StealthOverlayApp:
         frame = tk.Frame(self.answer_inner, bg=self.card_bg)
         frame.pack(fill=tk.X, pady=(0, 6))
         head = tk.Frame(frame, bg=self.card_bg)
-        head.pack(fill=tk.X, padx=10, pady=(8, 2))
+        if title != "Answer":
+            head.pack(fill=tk.X, padx=12, pady=(5, 0))
         tk.Label(head, text=f"{icon} {title}".strip(), bg=self.card_bg,
                  fg=accent or self.text_primary, font=(self.font_family, _fs(9), "bold")).pack(anchor="w")
         txt = tk.Text(
             frame, height=max(2, body_txt.count("\n") + 2),
             bg=self.code_bg if code else self.card_bg,
             fg="#d7f0e8" if code else self.text_primary,
-            font=(self.mono_family, _fs(9)) if code else (self.font_family, _fs(9)),
+            font=(self.mono_family, _fs(9)) if code else (self.font_family, _fs(11)),
             wrap=tk.WORD, relief=tk.FLAT, borderwidth=0,
-            padx=10, pady=6, highlightthickness=0, spacing1=1, spacing3=1
+            padx=14, pady=8, highlightthickness=0, spacing1=1, spacing2=3, spacing3=2
         )
         if code:
             txt.config(fg="#d7f0e8", bg=self.code_bg,
                        font=(self.mono_family, _fs(9)))
         txt.pack(fill=tk.X)
         txt.insert("1.0", body_txt)
+        if title == "Answer":
+            self._style_reading_text(txt, body_txt)
         txt.config(state=tk.DISABLED)
         # The wheel must scroll the whole answer panel, not this Text's own
         # (empty) scrollregion — Tk's native Text binding would swallow it.
@@ -1593,6 +1597,33 @@ class StealthOverlayApp:
         except (RuntimeError, tk.TclError):
             pass
         return frame
+
+    def _style_reading_text(self, txt, content):
+        """Highlight section lines without changing text or styling code as prose."""
+        txt.tag_configure("section", foreground=self.accent_color,
+                          font=(self.font_family, _fs(11), "bold"))
+        txt.tag_configure("program", font=(self.mono_family, _fs(10)))
+        fence = None
+        for line, raw in enumerate(content.splitlines(), 1):
+            value = raw.strip()
+            token = value[:3]
+            tag = None
+            if fence or token in ("```", "~~~"):
+                tag = "program"
+                if not fence:
+                    fence = token
+                elif token == fence:
+                    fence = None
+            elif value.rstrip(":").casefold() in {
+                "definition", "definitions", "overview", "working mechanism",
+                "key differences", "detailed explanation", "project overview",
+                "my contribution", "technical implementation", "example",
+                "approach", "code", "time complexity", "space complexity",
+                "situation", "task", "action", "result", "problem", "solution",
+            }:
+                tag = "section"
+            if tag:
+                txt.tag_add(tag, f"{line}.0", f"{line}.end")
 
     @staticmethod
     def _display_prose(answer):
@@ -1648,7 +1679,9 @@ class StealthOverlayApp:
         if alive:
             txt.config(state=tk.NORMAL)
             txt.delete("1.0", "end")
-            txt.insert("1.0", answer or (self._stream_buffer or "Generating…"))
+            content = answer or self._stream_buffer or "Generating…"
+            txt.insert("1.0", content)
+            self._style_reading_text(txt, content)
             txt.config(state=tk.DISABLED)
             self._resize_section_text(txt)
         else:
@@ -2475,11 +2508,13 @@ class StealthOverlayApp:
             return
         try:
             if self._features_open:
+                self._answer_container.pack_forget()
                 self._features_panel.pack(fill=tk.BOTH, expand=True,
                                           padx=14, pady=(0, 10))
                 self.btn_features.config(text="▥ Close Panel")
             else:
                 self._features_panel.pack_forget()
+                self._answer_container.pack(fill=tk.BOTH, expand=True)
                 self.btn_features.config(text="▤ Features")
         except Exception as e:
             print(f"[UI] features toggle failed: {e}")
@@ -2962,12 +2997,11 @@ class StealthOverlayApp:
                 self._begin_generation()
             elif append and delta:
                 first = not self._stream_buffer
-                # Bottom state is measured BEFORE the insert: after the text
-                # grows the same offset no longer reads as "at bottom".
-                try:
-                    self._answer_scroll_pinned = self.ans_canvas.yview()[1] >= 0.999
-                except Exception:
-                    self._answer_scroll_pinned = True
+                # Start at the first sentence. Only an explicit scroll to
+                # the bottom opts into following the stream.
+                if first:
+                    self._answer_scroll_pinned = False
+                    self.ans_canvas.yview_moveto(0.0)
                 self._stream_buffer += delta
                 txt = self._stable_answer_txt
                 if txt is not None:
@@ -3004,6 +3038,8 @@ class StealthOverlayApp:
         non-empty chunk of the new answer arrives, so the user never sees a
         blank panel while the model is thinking."""
         self._cancel_answer_auto_hide()
+        if self._features_open:
+            self.toggle_features()
         for frame in list(self._answer_widgets):
             if frame is self._stable_answer_frame:
                 continue
@@ -3030,7 +3066,7 @@ class StealthOverlayApp:
             try:
                 if txt.get("1.0", "end-1c").strip():
                     self._answer_replace_pending = True
-                    self._answer_scroll_pinned = True
+                    self._answer_scroll_pinned = False
                     return
             except Exception:
                 pass
@@ -3043,7 +3079,7 @@ class StealthOverlayApp:
             # Stable container gone (cancel/auto-hide/teardown): create once.
             self._render_section("Answer", "Generating…", icon="◆",
                                  accent=self.accent_color)
-        self._answer_scroll_pinned = True
+        self._answer_scroll_pinned = False
         self._schedule_answer_reflow()
 
     def _schedule_answer_reflow(self):
@@ -3325,7 +3361,8 @@ class StealthOverlayApp:
                 and nq == (self._active_gen_question or "")):
             print("[UI] Duplicate manual question ignored (generation in progress)")
             return
-        self._manual_mode = True
+        self._set_live_text(q)
+        self._switch_tab(False)
         self._submit_question(q)
 
     def _submit_question(self, q: str, note: str = "", source: str = "manual"):
