@@ -716,7 +716,7 @@ class StealthOverlayApp:
             parent, text=text, command=command,
             bg=bg if bg else self.card_bg, fg=fg if fg else self.text_primary,
             font=(self.font_family, _fs(font_size), "bold"), relief=tk.FLAT,
-            padx=padx, pady=pady, width=width, cursor="hand2",
+            padx=padx, pady=pady, width=width, cursor="arrow",
             activebackground=(bg if bg else self.panel_bg),
             activeforeground=fg if fg else self.text_primary,
             borderwidth=0, highlightthickness=1,
@@ -1051,7 +1051,7 @@ class StealthOverlayApp:
                 badge.pack(side=tk.RIGHT)
             if action is not None:
                 for w in (lbl, pur, holder, *holder.winfo_children()):
-                    w.configure(cursor="hand2")
+                    w.configure(cursor="arrow")
                     w.bind("<Button-1>", lambda _e, a=action: a())
             row += 1
             _sep(row)
@@ -1196,6 +1196,8 @@ class StealthOverlayApp:
             self.canvas.bind("<B1-Motion>", self._on_drag)
             self.canvas.bind("<ButtonRelease-1>", self._on_release)
             self.win.bind("<Escape>", lambda e: self.cancel())
+            self.win.bind("<Button-3>", lambda e: self.cancel())
+            self.win.after(120000, self.cancel)
 
         def _on_press(self, event):
             self.start_x = self.canvas.canvasx(event.x)
@@ -1254,9 +1256,8 @@ class StealthOverlayApp:
         """Update only the button caption (never the whole overlay)."""
         def cb():
             try:
-                if not self._screenshot_busy and label != "Analyzing...":
-                    label = "Screenshot"
-                self.btn_screenshot.config(text=f"📸 {label}")
+                if self._screenshot_busy:
+                    self.btn_screenshot.config(text=f"📸 {label}")
             except Exception:
                 pass
         self._safe_after(cb)
@@ -1265,70 +1266,70 @@ class StealthOverlayApp:
         """Bring the overlay back after a temp-hide capture (never left hidden)."""
         def cb():
             try:
+                mini = getattr(self, "_mini_win", None)
+                if mini is not None and mini.winfo_exists():
+                    mini.deiconify()
+                    self._apply_stealth_affinity(mini)
+                    return
+                if not getattr(self, "_capture_was_visible", True):
+                    return
                 self.root.deiconify()
                 self.root.attributes("-topmost", True)
                 # Screenshot flow: temp-hide deiconifies the window, so the
                 # tool-window style is re-asserted here — the taskbar must stay
                 # free of Kiyra after a capture.
                 self._apply_stealth_window_styles(reason="capture-restore")
+                self._apply_stealth_affinity()
             except Exception:
                 pass
         self._safe_after(cb)
 
     def _capture_worker(self):
-        """Worker thread: temp-hide → [optional region select] → grab → restore → OCR → submit.
-
-        Restore is guaranteed in ``finally``: even if capture or OCR raises,
-        the overlay is never left hidden and the button returns to READY.
-
-        Set KIYRA_SCREENSHOT_REGION=1 to enable manual region selection
-        (click-and-drag). Defaults to full-screen capture for backward
-        compatibility with automated/test environments.
-        """
-        was_viewable = True
+        """Wait for explicit region selection. Never fall back to whole screen."""
         restored = False
+        ready = threading.Event()
+        selection = []
         try:
-            hide_done = threading.Event()
-            self._region_bbox = None
-            self._region_event = threading.Event()
+            def finish(bbox):
+                if not ready.is_set():
+                    selection.append(bbox)
+                    ready.set()
 
-            def _hide():
-                nonlocal was_viewable
+            def start():
+                if ready.is_set():
+                    return
                 try:
-                    was_viewable = self.root.winfo_viewable()
-                except Exception:
-                    was_viewable = True
-                if was_viewable:
+                    self._capture_was_visible = self.root.winfo_viewable()
+                    mini = getattr(self, "_mini_win", None)
+                    if mini is not None and mini.winfo_exists():
+                        mini.withdraw()
                     self.root.withdraw()
-                hide_done.set()
-
-            self._safe_after(_hide)
-            hide_done.wait(timeout=2.0)
-            time.sleep(0.03)
-
-            use_region = os.environ.get("KIYRA_SCREENSHOT_REGION", "0") == "1"
-
-            if use_region:
-                # ── Manual region selection on the Tk thread ──────────────────
-                def _start_region():
-                    selector = self.RegionSelector(self.root, self._on_region_complete)
-                    selector.start()
+                    selector = self.RegionSelector(self.root, finish)
                     self._region_selector = selector
+                    selector.start()
+                except Exception as exc:
+                    print(f"[SCREENSHOT] Selector failed: {exc}")
+                    if getattr(self, "_region_selector", None):
+                        self._region_selector.cancel()
+                    finish(None)
 
-                self._safe_after(_start_region)
-                if not self._region_event.wait(timeout=120.0):
-                    raise RuntimeError("Region selection timed out")
-                bbox = self._region_bbox
-                self._region_selector = None
-                if bbox is None:
-                    raise RuntimeError("Region selection cancelled — no area chosen")
-
-                # Capture only the user-selected region
-                shot = ScreenshotCapture().capture_region(bbox)
-            else:
-                # Full-screen capture (default, backward-compatible)
-                shot = ScreenshotCapture().capture()
-
+            self._safe_after(start)
+            if not ready.wait(125):
+                ready.set()
+                def cancel_pending():
+                    selector = getattr(self, "_region_selector", None)
+                    if selector is not None and selector.on_complete is finish:
+                        selector.cancel()
+                self._safe_after(cancel_pending)
+                raise RuntimeError("Selection timed out")
+            self._region_selector = None
+            bbox = selection[0]
+            if bbox is None:
+                self._restore_overlay_after_capture()
+                return
+            if sys.platform == "win32":
+                ctypes.windll.dwmapi.DwmFlush()
+            shot = ScreenshotCapture(prefer_pil=False).capture_region(bbox)
             self._restore_overlay_after_capture()
             restored = True
             self._set_screenshot_state("Analyzing...")
@@ -1350,15 +1351,6 @@ class StealthOverlayApp:
                 except Exception:
                     pass
             self._safe_after(_finish)
-
-    def _on_region_complete(self, bbox):
-        """Callback from RegionSelector when the user releases the mouse.
-
-        Runs on the Tk thread. Stores the bbox and signals the worker thread
-        to proceed with capture.
-        """
-        self._region_bbox = bbox
-        self._region_event.set()
 
     def _ocr_request(self, shot: ScreenshotInput) -> dict:
         """POST the captured image to the backend OCR-only endpoint.
@@ -1602,13 +1594,25 @@ class StealthOverlayApp:
             pass
         return frame
 
+    @staticmethod
+    def _display_prose(answer):
+        """Keep fenced examples intact and separate existing spoken sections."""
+        if not answer or "```" in answer or "~~~" in answer:
+            return answer
+        labels = (r"Definitions?|Overview|Working Mechanism|Detailed Explanation|"
+                  r"Key Differences|Project Overview|My Contribution|Example|"
+                  r"Technical Implementation|Approach|Time Complexity|Space Complexity")
+        pattern = rf"(?im)^[ \t]*({labels})(?:[ \t]*:[ \t]*|[ \t]*$)"
+        formatted = re.sub(pattern + r"\s*", lambda m: "\n\n" + m[1] + "\n", answer)
+        return re.sub(r"\n{3,}", "\n\n", formatted.strip())
+
     def _render_answer(self, payload: dict, streaming: bool = False):
         """Finalize the answer area.
 
         The Answer Text used during streaming is updated IN PLACE with the
         final text (never destroyed); only the extra sections
         (Approach/Code/Key Points/Why/Follow-ups) are built once here."""
-        answer = payload.get("answer", "")
+        answer = self._display_prose(payload.get("answer", ""))
         if not getattr(self, "_rendering_history", False):
             self._live_answer_payload = dict(payload)
         key_points = payload.get("key_points") or []
@@ -1658,16 +1662,7 @@ class StealthOverlayApp:
                 self._render_section("Approach", n, icon="▸", accent=self.success_color,
                                      numbered=True)
 
-        # Explicit SQL/Code block support
-        code_block = ""
-        import re
-        m = re.search(r"```(\w*)\n(.*?)```", answer, re.DOTALL)
-        if m:
-            code_block = m.group(2).strip("\n")
-        if code_block:
-            self._render_section("Code", code_block, icon="{}", accent=self.warning_color,
-                                 code=True)
-
+        # The complete answer already contains all fenced code in source order.
         if key_points:
             self._render_section("Key Points", "• " + "\n• ".join(key_points),
                                  icon="★", accent=self.warning_color)
@@ -1840,7 +1835,7 @@ class StealthOverlayApp:
         self._ws_audio_count += 1
         if self._ws_audio_count == 1 or self._ws_audio_count % 48 == 0:
             print(
-                f"[WS_AUDIO] sent frame={self._ws_audio_count} "
+                f"[WS_AUDIO] queued frame={self._ws_audio_count} "
                 f"bytes={len(wav_bytes)} dropped={self._ws_audio_dropped}"
             )
 
@@ -2019,10 +2014,13 @@ class StealthOverlayApp:
                     receiver = asyncio.create_task(self._ws_receiver())
                     done, pending = await asyncio.wait(
                         [sender, receiver],
-                        return_when=asyncio.FIRST_EXCEPTION
+                        return_when=asyncio.FIRST_COMPLETED
                     )
                     for t in pending:
                         t.cancel()
+                    await asyncio.gather(sender, receiver, return_exceptions=True)
+                    if not self._stop_event.is_set():
+                        raise ConnectionError("Voice socket closed")
             except Exception as e:
                 self.ws_connected = False
                 if self._stop_event.is_set():
@@ -2035,6 +2033,7 @@ class StealthOverlayApp:
 
     async def _ws_sender(self):
         """Send audio frames as binary."""
+        count = peak = 0
         while not self._stop_event.is_set() and self.ws_connected:
             try:
                 # run_in_executor only takes positional args — use partial for timeout
@@ -2044,6 +2043,13 @@ class StealthOverlayApp:
                 )
                 if wav_bytes:
                     await self.websocket.send(wav_bytes)
+                    count += 1
+                    if np is not None and len(wav_bytes) > 44 and len(wav_bytes) % 2 == 0:
+                        samples = np.frombuffer(wav_bytes, dtype="<i2", offset=44)
+                        peak = max(peak, int(samples.max()), -int(samples.min()))
+                    if count == 1 or count % 20 == 0:
+                        print(f"[VOICE] sent={count} peak_pcm16={peak}")
+                        peak = 0
             except queue.Empty:
                 continue  # no audio yet, loop
             except Exception as e:
@@ -2064,6 +2070,11 @@ class StealthOverlayApp:
 
                 if ev_type == "ping":
                     await self.websocket.send(json.dumps({"type": "pong"}))
+                elif ev_type == "transcript.final" and not self._listening_mode:
+                    text = (payload.get("text") or "").strip()
+                    if text and not self._screenshot_busy:
+                        print(f"[VOICE] Final transcript chars={len(text)}")
+                        self._safe_after(lambda t=text: self._set_live_text(t))
                 elif ev_type == "question.detected":
                     q = payload.get("question")
                     self._ui_update_question(q)
@@ -2167,6 +2178,7 @@ class StealthOverlayApp:
         the panel is never built.
         """
         if not self._want_listening_mode:
+            print("[VOICE] Automatic question detection from system playback")
             return
         if self._send_ws_message({"type": "mode.set",
                                   "payload": {"mode": "interview_listening"}}):
@@ -2393,7 +2405,7 @@ class StealthOverlayApp:
         if self._listening_panel is None or not hasattr(self, "txt_live"):
             return
         try:
-            body = self._live_transcript or self._live_partial or ""
+            body = self._live_transcript or ""
             self.txt_live.config(state=tk.NORMAL)
             self.txt_live.delete("1.0", tk.END)
             if self._live_partial and self._listening_active:
@@ -2782,7 +2794,7 @@ class StealthOverlayApp:
                 mini, text="K",
                 bg=self.card_bg, fg=self.success_color,
                 font=(self.font_family, _fs(15), "bold"), relief=tk.FLAT,
-                borderwidth=0, highlightthickness=0, cursor="hand2",
+                borderwidth=0, highlightthickness=0, cursor="arrow",
                 activebackground=self.card_bg, activeforeground=self.success_color,
             )
             btn.pack(fill=tk.BOTH, expand=True)
@@ -3538,7 +3550,7 @@ def _parse_args(argv):
         # Interview Listening Mode (Phase 5.4): the user, not the VAD, decides
         # when a question ends. Opt-in so the legacy auto-detect overlay and the
         # web client keep their current behaviour.
-        "listening_mode": _env_flag("KIYRA_INTERVIEW_LISTENING", True),
+        "listening_mode": _env_flag("KIYRA_INTERVIEW_LISTENING", False),
         "auto_start_listening": _env_flag("KIYRA_AUTO_START_LISTENING", True),
         # Start collapsed into the 56x56 bubble so the overlay can listen and
         # answer without covering the desktop (click the bubble to expand).
@@ -3579,6 +3591,7 @@ def _parse_args(argv):
             i += 1
         elif flag == "--no-auto-start-listening":
             opts["auto_start_listening"] = False
+            opts["listening_mode"] = True
             i += 1
         elif flag in ("--hidden", "--bubble", "--start-hidden"):
             opts["start_hidden"] = True
