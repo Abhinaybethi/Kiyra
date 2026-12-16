@@ -86,7 +86,7 @@ class ScreenshotCapture:
     def capture_region(self, bbox) -> ScreenshotInput:
         """Capture a specific rectangular region (left, top, right, bottom).
 
-        Falls back to full-screen capture if the region is invalid.
+        Reject invalid selections without capturing the full desktop.
         """
         if self.prefer_pil and ImageGrab is not None:
             try:
@@ -136,13 +136,24 @@ class ScreenshotCapture:
                     raise OSError("BitBlt region capture failed")
                 bmi = struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
                 raw = ctypes.create_string_buffer(w * h * 4)
-                lines = gdi32.GetDIBits(hdc_mem, hbmp, 0, h, raw, bmi, 0)
+                # GetDIBits requires the source bitmap to be deselected.
+                gdi32.SelectObject(hdc_mem, old)
+                old = None
+                info = ctypes.create_string_buffer(bmi)
+                lines = gdi32.GetDIBits(hdc_mem, hbmp, 0, h, raw, info, 0)
                 if lines != h:
                     raise OSError(f"GetDIBits returned {lines} of {h} rows")
+                if ImageGrab is not None:
+                    from PIL import Image
+                    image = Image.frombytes("RGB", (w, h), raw.raw, "raw", "BGRX")
+                    output = io.BytesIO()
+                    image.save(output, format="PNG")
+                    return ScreenshotInput(image_bytes=output.getvalue(), mime="image/png")
                 header = struct.pack("<2sIHHI", b"BM", 54 + len(raw.raw), 0, 0, 54)
                 data = header + bmi + raw.raw
             finally:
-                gdi32.SelectObject(hdc_mem, old)
+                if old:
+                    gdi32.SelectObject(hdc_mem, old)
                 gdi32.DeleteObject(hbmp)
                 gdi32.DeleteDC(hdc_mem)
         finally:
