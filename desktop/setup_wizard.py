@@ -26,6 +26,10 @@ import sys
 import threading
 import time
 import tkinter as tk
+if __package__:
+    from .window_privacy import protect_window
+else:
+    from window_privacy import protect_window
 from pathlib import Path
 from typing import Optional
 
@@ -178,6 +182,7 @@ class SetupWizard:
         self._closed = False
 
         self.win = tk.Toplevel(root)
+        protect_window(self.win, "setup")
         self.win.title("Kiyra — Setup")
         self.win.configure(bg=BG)
         self.win.resizable(False, False)

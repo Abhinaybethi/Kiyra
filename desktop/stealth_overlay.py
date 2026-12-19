@@ -25,6 +25,10 @@ import sys
 import queue
 import urllib.request
 import tkinter as tk
+if __package__:
+    from .window_privacy import protect_window
+else:
+    from window_privacy import protect_window
 from tkinter import ttk, messagebox
 from typing import Optional
 import ctypes
@@ -1179,32 +1183,29 @@ class StealthOverlayApp:
             self.virtual_screen = (x, y, w, h)
 
             self.win = tk.Toplevel(self.root)
+            self.win.withdraw()
             self.win.overrideredirect(True)          # no title bar / borders
             self.win.attributes("-topmost", True)
             self.win.attributes("-alpha", 0.25)      # see the screen beneath
             self.win.geometry(f"{w}x{h}+{x}+{y}")
             self.win.configure(bg="black")
-            self.win.lift()
-            self.win.focus_force()
-
             self.canvas = tk.Canvas(
                 self.win, width=w, height=h,
                 bg="black", highlightthickness=0, cursor="crosshair",
             )
             self.canvas.pack(fill=tk.BOTH, expand=True)
 
-            # Instruction banner
-            self.instr = tk.Label(
-                self.win,
-                text="Click and drag to select the question area  •  Esc to cancel",
-                bg="black", fg="#ff6b6b", font=("Segoe UI", 15, "bold"),
-            )
-            self.instr.place(relx=0.5, rely=0.06, anchor="center")
-
             self.canvas.bind("<Button-1>", self._on_press)
             self.canvas.bind("<B1-Motion>", self._on_drag)
             self.canvas.bind("<ButtonRelease-1>", self._on_release)
             self.win.bind("<Escape>", lambda e: self.cancel())
+            self.win.bind("<Button-3>", lambda e: self.cancel())
+            protect_window(self.win, "selector", self.cancel)
+            self.win.deiconify()
+            if self.win is not None:
+                self.win.lift()
+            if self.win is not None:
+                self.win.focus_force()
 
         def _on_press(self, event):
             self.start_x = self.canvas.canvasx(event.x)
@@ -1285,14 +1286,12 @@ class StealthOverlayApp:
         self._safe_after(cb)
 
     def _capture_worker(self):
-        """Worker thread: temp-hide → [optional region select] → grab → restore → OCR → submit.
+        """Worker thread: temp-hide → region select → grab → restore → OCR → submit.
 
         Restore is guaranteed in ``finally``: even if capture or OCR raises,
         the overlay is never left hidden and the button returns to READY.
 
-        Set KIYRA_SCREENSHOT_REGION=1 to enable manual region selection
-        (click-and-drag). Defaults to full-screen capture for backward
-        compatibility with automated/test environments.
+        Require a deliberate drag. Never submit the full desktop as a fallback.
         """
         was_viewable = True
         restored = False
@@ -1315,28 +1314,34 @@ class StealthOverlayApp:
             hide_done.wait(timeout=2.0)
             time.sleep(0.03)
 
-            use_region = os.environ.get("KIYRA_SCREENSHOT_REGION", "0") == "1"
+            done = self._region_event
+            self._region_selector = None
 
-            if use_region:
-                # ── Manual region selection on the Tk thread ──────────────────
-                def _start_region():
-                    selector = self.RegionSelector(self.root, self._on_region_complete)
+            def _start_region():
+                if done.is_set():
+                    return
+                selector = self.RegionSelector(self.root, self._on_region_complete)
+                self._region_selector = selector
+                try:
                     selector.start()
-                    self._region_selector = selector
+                except Exception as exc:
+                    print(f"[SCREENSHOT] Selection failed: {exc}")
+                    selector.cancel()
 
-                self._safe_after(_start_region)
-                if not self._region_event.wait(timeout=120.0):
-                    raise RuntimeError("Region selection timed out")
-                bbox = self._region_bbox
-                self._region_selector = None
-                if bbox is None:
-                    raise RuntimeError("Region selection cancelled — no area chosen")
-
-                # Capture only the user-selected region
-                shot = ScreenshotCapture().capture_region(bbox)
-            else:
-                # Full-screen capture (default, backward-compatible)
-                shot = ScreenshotCapture().capture()
+            self._safe_after(_start_region)
+            if not done.wait(timeout=120.0):
+                done.set()
+                def cancel_pending():
+                    if self._region_event is done and self._region_selector is not None:
+                        self._region_selector.cancel()
+                self._safe_after(cancel_pending)
+                raise RuntimeError("Region selection timed out")
+            bbox = self._region_bbox
+            self._region_selector = None
+            if bbox is None:
+                self._restore_overlay_after_capture()
+                return
+            shot = ScreenshotCapture().capture_region(bbox)
 
             self._restore_overlay_after_capture()
             restored = True
@@ -2783,6 +2788,7 @@ class StealthOverlayApp:
             return
         try:
             mini = tk.Toplevel(self.root)
+            protect_window(mini, "bubble")
             mini.overrideredirect(True)
             mini.geometry(f"56x56+{self._mini_pos[0]}+{self._mini_pos[1]}")
             mini.configure(bg=self.card_bg)
