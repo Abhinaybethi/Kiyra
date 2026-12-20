@@ -1571,18 +1571,18 @@ class StealthOverlayApp:
         head = tk.Frame(frame, bg=self.card_bg)
         head.pack(fill=tk.X, padx=10, pady=(8, 2))
         tk.Label(head, text=f"{icon} {title}".strip(), bg=self.card_bg,
-                 fg=accent or self.text_primary, font=(self.font_family, _fs(9), "bold")).pack(anchor="w")
+                 fg=accent or self.text_primary, font=(self.font_family, _fs(12), "bold")).pack(anchor="w")
         txt = tk.Text(
             frame, height=max(2, body_txt.count("\n") + 2),
             bg=self.code_bg if code else self.card_bg,
             fg="#d7f0e8" if code else self.text_primary,
-            font=(self.mono_family, _fs(9)) if code else (self.font_family, _fs(9)),
+            font=(self.mono_family, _fs(11)) if code else (self.font_family, _fs(11)),
             wrap=tk.WORD, relief=tk.FLAT, borderwidth=0,
             padx=10, pady=6, highlightthickness=0, spacing1=1, spacing3=1
         )
         if code:
             txt.config(fg="#d7f0e8", bg=self.code_bg,
-                       font=(self.mono_family, _fs(9)))
+                       font=(self.mono_family, _fs(11)))
         txt.pack(fill=tk.X)
         txt.insert("1.0", body_txt)
         txt.config(state=tk.DISABLED)
@@ -1614,7 +1614,7 @@ class StealthOverlayApp:
         if "Definition:" not in body or "\x60\x60\x60" in body or "~~~" in body:
             return
         txt.tag_configure("topic", foreground=self.accent_color,
-                          font=(self.font_family, _fs(10), "bold"))
+                          font=(self.font_family, _fs(12), "bold"))
         txt.tag_configure("topic_label", foreground=self.accent_color)
         for match in re.finditer(r"(?m)^(?:([^\n]{1,48})\n)?(Definition:)|^(Details:)", body):
             if match[1]:
