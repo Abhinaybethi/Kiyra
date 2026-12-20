@@ -128,6 +128,12 @@ def definition_topics(question: str) -> list[str]:
         return []
     names = {"nodejs": "Node.js", "node.js": "Node.js", "expressjs": "Express.js",
              "express.js": "Express.js"}
+    names.update({"currying": "Currying", "throttling": "Throttling",
+                  "throtlling": "Throttling", "throtling": "Throttling",
+                  "throttlling": "Throttling", "debouncing": "Debouncing"})
+    # Ambiguous typos need a programming context. Never rewrite curl or cURL.
+    if re.search(r"\b(?:throt{1,2}l{1,2}ing|debouncing|javascript|closures?)\b", body, re.I):
+        names.update({"curring": "Currying", "curing": "Currying"})
     result = []
     for part in parts:
         name = re.sub(r"^(?:a|an|the)\s+", "", part.strip(), flags=re.I)
@@ -175,6 +181,12 @@ def live_answer(text: str, question: str, qtype: str, requires_code: bool) -> st
     if (not text or requires_code or qtype not in ("conceptual", "behavioral")
             or "```" in text or "~~~" in text):
         return text
+    # Only remove a matching question echo when real answer text follows.
+    if question.strip():
+        escaped = re.escape(question.strip().rstrip("?.!").strip())
+        text = re.sub(r"^\s*(?:Definition:?\s+)?Current question:\s*" + escaped +
+                      r"[?.!]*\s+(?:Working Mechanism:?\s+)?(?=\S)", "", text,
+                      count=1, flags=re.I)
     topics = definition_topics(question) if qtype == "conceptual" else []
     if topics:
         return topic_answer(text, topics)

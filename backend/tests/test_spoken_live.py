@@ -85,3 +85,15 @@ class TopicTests(unittest.TestCase):
         self.assertIn("CODING QUESTION OVERRIDE", realtime_system(question=self.question, requires_code=True))
         partial = "Node.js runs JavaScript."
         self.assertEqual(live_answer(partial, self.question, "conceptual", False), partial)
+
+    def test_misspelled_topics_and_echo(self):
+        from realtime.formatting import definition_topics
+        for typo in ("throtlling", "throttling", "throtling"):
+            q = "what is curring and " + typo
+            self.assertEqual(definition_topics(q), ["Currying", "Throttling"])
+            self.assertIn("Currying\nDefinition:", realtime_system(question=q))
+            answer = ("Currying\nDefinition: Nested unary functions.\nDetails: Try add(2)(3)."
+                      "\n\nThrottling\nDefinition: Limit frequency.\nDetails: Run once per interval.")
+            self.assertEqual(live_answer("Current question: " + q + "\n\n" + answer,
+                                         q, "conceptual", False), answer)
+        self.assertEqual(definition_topics("Explain curl and throttling"), ["curl", "Throttling"])
