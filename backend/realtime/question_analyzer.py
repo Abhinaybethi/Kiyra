@@ -198,7 +198,9 @@ _BEHAVIORAL_PHRASES = [
     "describe a time", "tell me about a time", "a situation where",
     "team conflict", "conflict with", "strengths", "weaknesses",
     "greatest strength", "greatest weakness", "most proud", "proud of",
-    "challenge you faced", "led a", "leadership", "how do you handle",
+    "challenge you faced", "led a",
+    "describe a challenging bug", "describe a bug you",
+    "technical approach you used", "approach you took", "leadership", "how do you handle",
     "how do you work", "work under pressure",
     "tell me about a project you are proud", "favorite project",
 ]
@@ -457,7 +459,9 @@ def analyze_question(
     language, framework = _detect_language_framework(text)
 
     sql_marker = language == "sql" or _has_any(raw, _SQL_QUERY_PHRASES)
-    strong_coding = _has_any(raw, _STRONG_CODING)
+    # Check for "write an" / "write a" patterns explicitly for coding classification
+    writes_code = _has(raw, "write an") or _has(raw, "write a")
+    strong_coding = _has_any(raw, _STRONG_CODING) or writes_code
     weak_coding = _has_any(raw, _WEAK_CODING)
     debugging = _has_any(raw, _DEBUG_PHRASES)
     technical = _has_any(raw, _TECH_CONCEPT_PHRASES)
@@ -535,6 +539,10 @@ def analyze_question(
         analysis.requires_code = True
         analysis.intent = "coding"
         analysis.question_type = "code_generation"
+
+    elif behavioral:
+        analysis.intent = "behavioral"
+        analysis.question_type = "behavioral"
 
     elif debugging:
         analysis.language = language

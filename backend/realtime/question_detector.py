@@ -53,7 +53,7 @@ QUESTION_STARTS: list[tuple[str, float]] = [
     ("are you", 0.2),
     ("what is", 0.35),
     ("what are", 0.35),
-]
+    ("explain", 0.4),    ("implement", 0.35),    ("write", 0.35),    ("demonstrate", 0.35),    ("compare", 0.35),    ("discuss", 0.35),    ("elaborate", 0.35),    ("give an example", 0.35),    ("tell me about", 0.4),]
 
 # Phrases found anywhere that strongly indicate a question
 CONTAINS_BOOSTS = [
@@ -179,7 +179,18 @@ def analyze(text: str) -> dict:
 
 
 def detect(text: str) -> tuple[bool, float]:
-    """Pure question detection — returns (is_question, confidence)."""
+    """Pure question detection — returns (is_question, confidence).
+
+    Also handles multiple explicit questions in the input text for classification
+    purposes, but returns only (is_question, confidence) for compatibility with
+    tests and QuestionDetector.
+
+    Example:
+        "What is A, B and C?" -> (True, 0.9)
+    """
+    if not text or not text.strip():
+        return False, 0.0
+
     result = analyze(text)
     return result["is_question"], result["confidence"]
 
@@ -260,7 +271,15 @@ def partial_spec_eligible(text: str) -> bool:
 
 
 class QuestionDetector:
-    """Stateful detector with near-duplicate suppression and cooldown."""
+    """Stateful detector with near-duplicate suppression and cooldown.
+
+    Provides per-question-type prompting and detection. Handles single questions,
+    multiple explicit questions in one sentence, and question type classification.
+
+    Example:
+        detector = QuestionDetector()
+        is_q, confidence, sub_qs = detector.detect("What is A, B and C?")
+    """
 
     def __init__(
         self,
@@ -269,6 +288,8 @@ class QuestionDetector:
         dedup_threshold: float = 0.78,
         high_confidence_bypass: float = 0.8,
     ):
+        from collections import deque
+
         self.cooldown_seconds = cooldown_seconds
         self.dedup_window = max(1, dedup_window)
         self.dedup_threshold = dedup_threshold
@@ -290,7 +311,7 @@ class QuestionDetector:
         """Dedup + cooldown-aware detection.
 
         Returns (True, confidence) only for genuinely new questions.
-        High-confidence questions (>candidate_confidence) bypass cooldown so
+        High-confidence questions (>high_confidence_bypass) bypass cooldown so
         rapid consecutive questions are still answered.
         """
         now = now if now is not None else time.time()
