@@ -69,7 +69,7 @@ _HEALTH_RE = re.compile(r"\"model\"|\"id\"")
 _OFFLOAD_RE = re.compile(
     r"offloaded\s+(\d+)\s*/\s*(\d+)\s+layers\s+to\s+GPU", re.IGNORECASE)
 _ASSIGN_RE = re.compile(
-    r"layer\s+(\d+)\s+assigned\s+to\s+device\s+(CUDA\d+)", re.IGNORECASE)
+    r"layer\s+(\d+)\s+assigned\s+to\s+device\s+((?:CUDA|Vulkan)\d+)", re.IGNORECASE)
 _CUDA_DEV_RE = re.compile(
     r"using device\s+(CUDA\d+)[^0-9]*\(([^)]*(?:NVIDIA|AMD)[^)]*)\)|"
     r"CUDA\d+\s*:\s*([^\n]+)",

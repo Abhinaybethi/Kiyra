@@ -11,6 +11,7 @@ import re
 import time
 
 import websockets
+import websockets.exceptions
 
 from stealth_overlay import _create_live_session
 from llama_server import ModelServerLauncher
@@ -98,66 +99,104 @@ async def run(args):
     if not ok:
         raise RuntimeError("Start the model with run_overlay.py first")
     token = os.getenv("KIYRA_TEST_TOKEN")
-    session = _create_live_session("http://127.0.0.1:8000", auth_token=token)
     kwargs = {}
     if token:
         key = "additional_headers" if "additional_headers" in inspect.signature(
             websockets.connect).parameters else "extra_headers"
         kwargs[key] = {"Authorization": "Bearer " + token}
-    async with websockets.connect(f"ws://127.0.0.1:8000/api/interviews/{session}/ws", **kwargs) as ws:
-        await asyncio.wait_for(receive(ws, {"session.connected"}), 10)
-        cases = list(QUESTIONS)
-        if args.code:
-            cases.append(("Write a JavaScript function twoSum(nums,target) returning two indices "
-                          "or [] when no pair exists. Explain time and space complexity.",
-                          ("twosum", "time", "space"), 15))
-        if args.voice:
-            cases.extend((q, (k,), 8) for q, k in VOICE)
-        failures = []
+    cases = [] if args.voice_only else list(QUESTIONS)
+    if args.code:
+        cases.append(("Write a JavaScript function twoSum(nums,target) returning two indices "
+                      "or [] when no pair exists. Explain time and space complexity.",
+                      ("twosum", "time", "space"), 15))
+    if args.voice or args.voice_only:
+        cases.extend((q, (k,), 8) for q, k in VOICE)
+    failures = []
+    ws = None
+    in_voice_mode = False
+    try:
         for i, (question, required, budget) in enumerate(cases, 1):
             voice = (question, required[0]) in VOICE
-            if voice:
-                if question == VOICE[0][0]:
-                    await ws.send(json.dumps({"type":"mode.set","payload":{"mode":"interview_listening"}}))
-                    await asyncio.wait_for(receive(ws, {"mode.changed"}), 5)
-                    await ws.send(json.dumps({"type":"listening.start","payload":{}}))
-                await asyncio.wait_for(receive(ws, {"listening.started"}), 8)
-                await speak(ws, question, required[0])
-            start = time.perf_counter()
-            await ws.send(json.dumps({"type": "turn.send" if voice else "generate_answer",
-                                      "payload": {} if voice else {"question":question,"source":"manual"}}))
+            phase = "connect"
             count, first = 0, None
-            async with asyncio.timeout(45):
-                while True:
-                    kind, data = await receive(ws, {"answer.streamed", "answer.generated"})
-                    if kind == "answer.generated":
-                        break
-                    if data.get("delta", "").strip():
-                        count += 1
-                        first = first or time.perf_counter() - start
+            try:
+                if ws is None:
+                    session = _create_live_session("http://127.0.0.1:8000", auth_token=token)
+                    ws = await websockets.connect(
+                        f"ws://127.0.0.1:8000/api/interviews/{session}/ws", close_timeout=2, **kwargs)
+                    _, hello = await asyncio.wait_for(receive(ws, {"session.connected"}), 10)
+                    if not hello.get("live_prose_version"):
+                        print("WARNING: old backend detected. Restart the backend after updating.")
+                    in_voice_mode = False
+                if voice:
+                    phase = "voice capture/transcription"
+                    if not in_voice_mode:
+                        await ws.send(json.dumps({"type":"mode.set","payload":{"mode":"interview_listening"}}))
+                        await asyncio.wait_for(receive(ws, {"mode.changed"}), 5)
+                        await ws.send(json.dumps({"type":"listening.start","payload":{}}))
+                        in_voice_mode = True
+                    await asyncio.wait_for(receive(ws, {"listening.started"}), 8)
+                    await speak(ws, question, required[0])
+                phase = "generation"
+                start = time.perf_counter()
+                await ws.send(json.dumps({"type": "turn.send" if voice else "generate_answer",
+                                          "payload": {} if voice else {"question":question,"source":"manual"}}))
+                async with asyncio.timeout(args.timeout):
+                    while True:
+                        kind, data = await receive(ws, {"answer.streamed", "answer.generated"})
+                        if kind == "answer.generated":
+                            break
+                        if data.get("delta", "").strip():
+                            count += 1
+                            first = first or time.perf_counter() - start
+            except (TimeoutError, OSError, RuntimeError, websockets.exceptions.WebSocketException) as exc:
+                failures.append(i)
+                print(f"{i} {phase} failed ({type(exc).__name__}) chunks={count} first={first}")
+                if ws is not None:
+                    try:
+                        await ws.send(json.dumps({"type": "answer.cancel", "payload": {}}))
+                    except (OSError, websockets.exceptions.WebSocketException):
+                        pass
+                    await ws.close()
+                    ws = None
+                if phase == "connect":
+                    break
+                continue
             elapsed = time.perf_counter() - start
             answer = (data.get("answer") or "").strip()
+            metrics = data.get("generation_metrics") or {}
             issues = list(data.get("quality_warnings") or [])
             if not first or not answer:
                 issues.append("empty or missing stream")
             if any(word not in answer.lower() for word in required):
                 issues.append("missing expected topic")
-            if i in (2, 3) and (answer.count("Definition:") != 2 or answer.count("Details:") != 2):
+            if question in (QUESTIONS[1][0], QUESTIONS[2][0]) and (answer.count("Definition:") != 2 or answer.count("Details:") != 2):
                 issues.append("expected two sections")
             if required[0] == "twosum":
-                check_code(answer)
+                try:
+                    check_code(answer)
+                except Exception as exc:
+                    issues.append(f"code check failed: {type(exc).__name__}")
             if (first or 0) > 1 or elapsed > budget:
                 issues.append("latency target missed")
             print(f"{i} {'voice' if voice else 'text'} first={(first or 0):.3f}s total={elapsed:.2f}s "
-                  f"chunks={count} chars={len(answer)} checks={issues or 'OK'}")
+                  f"chunks={count} chars={len(answer)} metrics={metrics} checks={issues or 'OK'}")
+            if args.show_answers:
+                print(answer)
             if issues:
                 failures.append(i)
-        if failures:
-            raise SystemExit(f"Review turns {failures}")
+    finally:
+        if ws is not None:
+            await ws.close()
+    if failures:
+        raise SystemExit(f"Review turns {failures}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--voice", action="store_true")
     parser.add_argument("--code", action="store_true")
+    parser.add_argument("--voice-only", action="store_true", help="Skip text cases and play five spoken questions")
+    parser.add_argument("--timeout", type=float, default=45, help="Generation deadline per question")
+    parser.add_argument("--show-answers", action="store_true", help="Print responses locally for inspection")
     asyncio.run(run(parser.parse_args()))

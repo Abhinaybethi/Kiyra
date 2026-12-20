@@ -149,6 +149,11 @@ def definition_topics(question: str) -> list[str]:
 
 def topic_answer(text: str, topics: list[str]) -> str:
     """Split even unlabelled prose only at verified topic boundaries."""
+    # Normalize common list/heading variants without rewriting code or facts.
+    text = re.sub(r"(?m)^\s*[-•]\s+(?=\w)", "\n", text).strip()
+    text = re.sub(r"(?im)^\s*(definition|details?|working mechanism)\s*[:–-]?\s*\n",
+                  lambda m: ("Definition: " if m[1].lower() == "definition" else "Details: "), text)
+    text = re.sub(r"(?im)^(?:detail|working mechanism):\s*", "Details: ", text)
     sections = []
     start = 0
     for topic in topics:

@@ -145,6 +145,41 @@ def _coding_system_override(qtype: str = "coding") -> str:
     )
 
 
+def live_prose_request(system, user, cap, *, question, analysis, resolution, qtype):
+    """Limit simple, self-contained definitions only. Keep full context for projects."""
+    if (qtype != "conceptual" or analysis.requires_code or analysis.project_related
+            or analysis.intent not in ("technical_concept", "general")):
+        return system, user, cap
+    from .formatting import definition_topics
+    text = question.strip().rstrip("?.!").strip()
+    if re.search(r"\b(my|your|our|you|project|resume|experience|detail|detailed|"
+                 r"depth|deep|code|compare|difference|architecture|design|steps|"
+                 r"advantages|disadvantages|example of my)\b", text, re.I):
+        return system, user, cap
+    topics = definition_topics(text)
+    if topics and not resolution.followup:
+        # Keep the normalized names and technical notes, omit unrelated history.
+        _, marker, instructions = user.rpartition("\n\nTOPICS:\n")
+        if marker:
+            user = marker.strip() + "\n" + instructions
+        return system + "\nUse 8-14 words per line. Stop after the last Details line.", user, min(cap, 80*len(topics))
+    if resolution.followup:
+        if (resolution.referent and re.fullmatch(
+                r"give (?:me )?an example of (?:the )?(?:first|second|third|last) "
+                r"(?:one|topic|term|technique|option)", text, re.I)):
+            return ("Name the requested concept and give one concrete practical example. "
+                    "Two short sentences, no code or personal claims.",
+                    resolution.resolved_question, min(cap, 96))
+        return system, user, cap
+    if (re.fullmatch(r"(?:what is|what's|define|explain) [\w.+#-]+(?: [\w.+#-]+){0,4}", text, re.I)
+            and not re.search(r"\b(and|or|how|why|when|vs|versus|with|between)\b", text, re.I)):
+        return ("Define the term directly in one short sentence. Then explain how it works "
+                "with one practical detail in a second sentence. At most 40 words. "
+                "Plain prose only. No code, headings, personal claims or question echo.",
+                question, min(cap, 96))
+    return system, user, cap
+
+
 def build_user_prompt(question: str, candidate_name: str, context: str = "",
                       qtype: str = "conceptual") -> str:
     context_block = (

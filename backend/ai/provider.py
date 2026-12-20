@@ -235,7 +235,7 @@ class BonsaiProvider(AIProvider):
             # down only the affected connection, not the pool. One client per
             # provider instance ⇒ keep-alive across every question in a session.
             client = await self._shared_client()
-            return self._stream_complete(client, payload, kwargs.get("request_id"))
+            return self._stream_complete(client, payload, kwargs.get("request_id"), kwargs.get("stream_metrics"))
 
         last_err: Optional[Exception] = None
         request_id = kwargs.get("request_id")
@@ -278,7 +278,8 @@ class BonsaiProvider(AIProvider):
         raise ProviderUnavailableError(f"Bonsai request failed: {last_err}")
 
     async def _stream_complete(
-        self, client: httpx.AsyncClient, payload: dict, request_id: str = None
+        self, client: httpx.AsyncClient, payload: dict, request_id: str = None,
+        metrics: Optional[dict] = None,
     ) -> AsyncIterator[str]:
         started = time.monotonic()
         ttft: Optional[float] = None
@@ -297,6 +298,14 @@ class BonsaiProvider(AIProvider):
                             break
                         try:
                             chunk = json.loads(data)
+                            if metrics is not None:
+                                timings = chunk.get("timings") or {}
+                                if isinstance(timings, dict) and timings.get("predicted_per_second"):
+                                    metrics["tokens_per_second"] = timings["predicted_per_second"]
+                                if chunk.get("choices"):
+                                    reason = chunk["choices"][0].get("finish_reason")
+                                    if reason:
+                                        metrics["finish_reason"] = reason
                             delta = chunk["choices"][0]["delta"]
                             if content := delta.get("content"):
                                 if ttft is None:
