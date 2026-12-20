@@ -582,6 +582,25 @@ class ContextBuilder:
             # local model is strongly recency-biased, so with the question up
             # top and RECENT CONVERSATION at the bottom it copied the *previous*
             # answer verbatim instead of answering the question in hand.
+            if qtype == "conceptual" and not getattr(analysis, "requires_code", False):
+                from .formatting import definition_topics
+                topics = definition_topics(question)
+                if topics:
+                    # Supersede the generic no-headings directive for definition lists.
+                    hints = {
+                        "Currying": "Transform a multi-argument function into nested unary functions, e.g. add(2)(3).",
+                        "Throttling": "Limit execution frequency, e.g. one scroll update per 100 ms.",
+                        "Debouncing": "Wait for a quiet interval after the last event, e.g. a search input.",
+                    }
+                    facts = [name + ": " + hints[name] for name in topics if name in hints]
+                    ordered.append(("TOPICS", ", ".join(topics)))
+                    if facts:
+                        ordered.append(("TECHNICAL NOTES", "\n".join(facts)))
+                    ordered.append(("ANSWER REQUIREMENTS",
+                                    "Use the system template for each topic in order. "
+                                    "Keep each Definition and Details line distinct. "
+                                    "Do not echo instructions or infer personal experience."))
+                    return "\n\n".join(f"{label}:\n{body}" for label, body in ordered)
             ordered.append(("CURRENT QUESTION", current_block or "(none)"))
             ordered.append(("ANSWER REQUIREMENTS", _answer_requirements(analysis)))
             # Strict coding mode: appended ONLY when requires_code is True, so

@@ -95,7 +95,7 @@ def realtime_system(mode: str = "detailed", *,
                 "Answer each topic in order using exactly the plain text template below. "
                 "Replace each ellipsis with one short spoken sentence. Define the term, "
                 "then explain its specific role or mechanism with a practical detail. "
-                "Use the labels even if general instructions discourage headings. "
+                "Start with the first topic. Never repeat the question or its metadata. "
                 "No code, intro, comparison, summary, Markdown or personal claims.\n" + template
             )
     return body
