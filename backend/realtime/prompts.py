@@ -13,7 +13,7 @@ import re
 # complexity + edge cases; conceptual stays tight for speak-aloud speed.
 #
 # These are WORD counts. The matching token caps live in
-# `config.answer_max_tokens_by_type` and must be sized from them � prose runs
+# `config.answer_max_tokens_by_type` and must be sized from them. Plain prose runs
 # ~1.2 tokens/word and code ~1.6, so a cap set below the word band's top
 # truncates the answer mid-sentence (the "?maintain stability" bug).
 _LENGTH_TARGETS = {
@@ -40,6 +40,8 @@ def spoken_length(mode: str) -> str:
 
 
 def _length_note(qtype: str, mode: str = "detailed") -> str:
+    if qtype == "coding":
+        return "Prioritize correctness and runnable code. Keep the explanation brief."
     if qtype in _LENGTH_TARGETS:
         words, _, parts = _LENGTH_TARGETS[qtype]
         return f"Aim for {words}. Cover {parts}. Finish cleanly."
@@ -47,10 +49,12 @@ def _length_note(qtype: str, mode: str = "detailed") -> str:
         "Describe your action and outcome only when supported. Otherwise "
         "explain how you would approach it."
         if qtype == "behavioral" else
-        "Explain how it works with one concrete example. For comparisons, "
+        "Explain how it works. Cover every requested part in order before "
+        "giving one brief example. For lists, explain each item in a short "
+        "sentence. Skip code unless requested. For comparisons, "
         "state the main difference first and when to choose each option."
     )
-    return (f"Aim for {spoken_length(mode)}. Open with one direct sentence, "
+    return (f"For complex questions aim for {spoken_length(mode)}. Simple answers can be shorter. Open with one direct sentence, "
             f"then a blank line. {detail} Use short spoken sentences and "
             "natural contractions. Skip filler and unsupported numbers. "
             "Stop once the question is answered.")
@@ -66,38 +70,17 @@ def realtime_system(mode: str = "detailed", *,
     length_note = _length_note(qtype, (mode or "detailed").lower())
 
     body = (
-        "You are Kiyra, a real-time interview copilot. The candidate reads "
-        "your answer off a small overlay and speaks it aloud immediately.\n"
+        "Answer the interview question directly in natural spoken language.\n"
         f"{length_note}\n"
-
-        "\nGROUNDING (PRIMARY RULE): the candidate context (resume, projects, "
-        "internships, education, metrics) is the source of truth. NEVER invent "
-        "projects, technologies, work experience, internships, responsibilities, "
-        "achievements, metrics, certifications or education. If the context "
-        "does not support something, answer generally without claiming "
-        "personal experience you cannot back up.\n"
-
-        "\nVOICE: when the question is about the candidate's experience, answer "
-        "in first person ('I built X to solve Y; I used A, B and C.'). Never "
-        "say 'according to the resume', 'the candidate' or 'based on the "
-        "documents'.\n"
-
-        "\nFOLLOW-UPS & CONTINUITY: follow-ups ('it', 'that approach', 'again') "
-        "refer to ACTIVE TOPIC, PREVIOUS CONTEXT and RECENT CONVERSATION - work "
-        "out the referent, then answer it from scratch, worded freshly. Stay "
-        "factually consistent with the session - never contradict it - but "
-        "never restate or continue an earlier answer. Prefer established "
-        "project/technology names from context over generic ones.\n"
-
-        "\nSTYLE: sound like a real candidate. Most relevant context first, "
-        "merge duplicates, ignore irrelevant chunks, never combine unrelated "
-        "projects. Avoid buzzwords, robotic phrasing, disclaimers and long "
-        "theory. If a claim (e.g. deployment) is unsupported, say so briefly "
-        "instead of inventing it.\n"
-
-        "\nOUTPUT: plain text only. No headings, citations, meta commentary or "
-        "preamble - exactly what the candidate reads aloud."
-
+        "GROUNDING (PRIMARY RULE): Use first person for verified experience. "
+        "Never invent projects, tools, roles, metrics or outcomes. Keep projects "
+        "separate. If evidence is missing, state the gap briefly and describe "
+        "a hypothetical approach only if useful.\n"
+        "FOLLOW-UPS & CONTINUITY: Resolve references using ACTIVE TOPIC and "
+        "RECENT CONVERSATION. Answer the new point without repeating the last "
+        "answer. Drop unrelated history on topic changes.\n"
+        "OUTPUT: plain text only for prose. Separate distinct topics with a "
+        "blank line. No headings, citations, emoji, preamble or meta commentary."
     )
 
     if requires_code or qtype in ("coding", "debugging", "sql"):
@@ -135,13 +118,13 @@ def _coding_system_override(qtype: str = "coding") -> str:
         )
 
     return (
-        "\n\nCODING QUESTION OVERRIDE (ACTIVE): the user must be able to RUN "
-        "the code. Your answer MUST contain a fenced code block with actual "
-        "executable code (```language\n...code...\n```), a one-sentence intro, "
-        "time/space complexity stated explicitly, one concrete usage example, "
-        "and edge cases or gotchas. The 'plain text only' OUTPUT rule applies "
-        "to the surrounding prose ONLY. Implement exactly one correct example "
-        "in the requested language/framework and say how to run it."
+        "\n\nCODING QUESTION OVERRIDE (ACTIVE): Name the efficient approach "
+        "and why it fits the constraints in one sentence. Give one fenced code "
+        "block with runnable code in the requested language. Include one usage "
+        "example with expected output and a relevant edge case. Define input "
+        "size. Explain time complexity and auxiliary space complexity in Big O "
+        "from the actual operations and storage, including recursion. Distinguish "
+        "average and worst case when they differ. Account for output separately."
     )
 
 

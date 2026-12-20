@@ -25,6 +25,21 @@ class SpokenLiveTests(unittest.TestCase):
             self.assertIn(target, realtime_system(mode))
         self.assertIn("CODING QUESTION OVERRIDE", realtime_system("short", requires_code=True))
 
+    def test_coverage_before_examples(self):
+        prompt = realtime_system()
+        self.assertIn("Cover every requested part in order", prompt)
+        self.assertIn("Skip code unless requested", prompt)
+        self.assertIn("Simple answers can be shorter", prompt)
+
+    def test_code_budget_and_costs(self):
+        for options in ({"requires_code": True}, {"qtype": "coding"}):
+            prompt = realtime_system(**options)
+            self.assertNotIn("Skip code", prompt)
+            self.assertNotIn("220-300 words", prompt)
+            self.assertIn("time complexity", prompt)
+            self.assertIn("auxiliary space complexity", prompt)
+            self.assertIn("expected output", prompt)
+
     def test_definition(self):
         text = plain_answer("**Node.js** runs JavaScript. It uses V8.")
         self.assertEqual(live_answer(text, "What is Node.js?", "conceptual", False),
