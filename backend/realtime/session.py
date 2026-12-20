@@ -1808,7 +1808,7 @@ class LiveSession:
             prompt_start = time.monotonic()
             system = realtime_system(
                 settings.answer_mode, requires_code=bool(analysis.requires_code),
-                qtype=qtype)
+                qtype=qtype, question=question)
             user_prompt = ContextBuilder.assemble(
                 question=question,
                 candidate_name=self.session.profile.name or "the candidate",
@@ -2231,7 +2231,7 @@ class LiveSession:
             prompt_start = time.monotonic()
             system = realtime_system(
                 settings.answer_mode, requires_code=bool(analysis.requires_code),
-                qtype=qtype)
+                qtype=qtype, question=question)
             user_prompt = ContextBuilder.assemble(
                 question=question,
                 candidate_name=self.session.profile.name or "the candidate",

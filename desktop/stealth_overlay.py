@@ -1607,6 +1607,21 @@ class StealthOverlayApp:
             pass
         return frame
 
+    def _highlight_topics(self, txt):
+        if txt is None:
+            return
+        body = txt.get("1.0", "end-1c")
+        if "Definition:" not in body or "\x60\x60\x60" in body or "~~~" in body:
+            return
+        txt.tag_configure("topic", foreground=self.accent_color,
+                          font=(self.font_family, _fs(10), "bold"))
+        txt.tag_configure("topic_label", foreground=self.accent_color)
+        for match in re.finditer(r"(?m)^(?:([^\n]{1,48})\n)?(Definition:)|^(Details:)", body):
+            if match[1]:
+                txt.tag_add("topic", f"1.0+{match.start(1)}c", f"1.0+{match.end(1)}c")
+            label = 2 if match[2] else 3
+            txt.tag_add("topic_label", f"1.0+{match.start(label)}c", f"1.0+{match.end(label)}c")
+
     def _render_answer(self, payload: dict, streaming: bool = False):
         """Finalize the answer area.
 
@@ -1663,15 +1678,8 @@ class StealthOverlayApp:
                 self._render_section("Approach", n, icon="▸", accent=self.success_color,
                                      numbered=True)
 
-        # Explicit SQL/Code block support
-        code_block = ""
-        import re
-        m = re.search(r"```(\w*)\n(.*?)```", answer, re.DOTALL)
-        if m:
-            code_block = m.group(2).strip("\n")
-        if code_block:
-            self._render_section("Code", code_block, icon="{}", accent=self.warning_color,
-                                 code=True)
+        # Fenced code already appears inline in the stable answer widget.
+        self._highlight_topics(self._stable_answer_txt)
 
         if key_points:
             self._render_section("Key Points", "• " + "\n• ".join(key_points),
@@ -3057,6 +3065,7 @@ class StealthOverlayApp:
         if txt is not None:
             try:
                 if txt.winfo_exists():
+                    self._highlight_topics(txt)
                     self._resize_section_text(txt)
             except Exception:
                 pass

@@ -62,7 +62,7 @@ def _length_note(qtype: str, mode: str = "detailed") -> str:
 
 def realtime_system(mode: str = "detailed", *,
                     requires_code: bool = False,
-                    qtype: str = "conceptual") -> str:
+                    qtype: str = "conceptual", question: str = "") -> str:
     """Keep spoken answers concise and reserve code budgets for code tasks."""
     if requires_code and qtype not in _LENGTH_TARGETS:
         qtype = "coding"
@@ -86,6 +86,18 @@ def realtime_system(mode: str = "detailed", *,
     if requires_code or qtype in ("coding", "debugging", "sql"):
         body += _coding_system_override(qtype)
 
+    elif question and qtype == "conceptual":
+        from .formatting import definition_topics
+        topics = definition_topics(question)
+        if topics:
+            template = "\n\n".join(f"{name}\nDefinition: ...\nDetails: ..." for name in topics)
+            body = (
+                "Answer each topic in order using exactly the plain text template below. "
+                "Replace each ellipsis with one short spoken sentence. Define the term, "
+                "then explain its specific role or mechanism with a practical detail. "
+                "Use the labels even if general instructions discourage headings. "
+                "No code, intro, comparison, summary, Markdown or personal claims.\n" + template
+            )
     return body
 
 
