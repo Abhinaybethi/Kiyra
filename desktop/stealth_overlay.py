@@ -24,6 +24,7 @@ import wave
 import sys
 import queue
 import urllib.request
+import urllib.error
 import tkinter as tk
 if __package__:
     from .window_privacy import protect_window
@@ -332,6 +333,13 @@ class StealthOverlayApp:
                  auth_token: Optional[str] = None,
                 dev_bypass: bool = False):
         self.root = root
+        root.option_add("*Cursor", "arrow", "interactive")
+        root.configure(cursor="arrow")
+        root.bind_all("<Map>", self._overlay_cursor, add="+")
+        self._answer_size = _fs(11)
+        for key, step in (("plus", 1), ("equal", 1), ("minus", -1), ("0", 0)):
+            root.bind("<Control-" + key + ">",
+                      lambda event, n=step: self._zoom_answer(n), add="+")
         self.api_url = api_url.rstrip("/")
         self.session_id = session_id
         # Opaque bearer token from the freshly verified email OTP. Every REST
@@ -588,6 +596,7 @@ class StealthOverlayApp:
         self._listening_active = False
         self._server_state = "IDLE"
         self._can_send = False
+        self._transcript_history = []
         self._live_transcript = ""
         self._live_partial = ""
         self._memory_points: list[str] = []
@@ -720,7 +729,7 @@ class StealthOverlayApp:
             parent, text=text, command=command,
             bg=bg if bg else self.card_bg, fg=fg if fg else self.text_primary,
             font=(self.font_family, _fs(font_size), "bold"), relief=tk.FLAT,
-            padx=padx, pady=pady, width=width, cursor="hand2",
+            padx=padx, pady=pady, width=width, cursor="arrow",
             activebackground=(bg if bg else self.panel_bg),
             activeforeground=fg if fg else self.text_primary,
             borderwidth=0, highlightthickness=1,
@@ -1055,7 +1064,7 @@ class StealthOverlayApp:
                 badge.pack(side=tk.RIGHT)
             if action is not None:
                 for w in (lbl, pur, holder, *holder.winfo_children()):
-                    w.configure(cursor="hand2")
+                    w.configure(cursor="arrow")
                     w.bind("<Button-1>", lambda _e, a=action: a())
             row += 1
             _sep(row)
@@ -1100,7 +1109,7 @@ class StealthOverlayApp:
 
         # ── resize grip (bottom-right "◢"): drag to resize the panel ──────────
         grip = tk.Label(p, text="◢", bg=self.panel_bg, fg=self.text_secondary,
-                        font=(self.font_family, _fs(11)), cursor="sizing")
+                        font=(self.font_family, _fs(11)), cursor="arrow")
         grip.pack(anchor="e")
         grip.bind("<Button-1>", self._begin_resize)
         grip.bind("<B1-Motion>", self._drag_resize)
@@ -1283,9 +1292,7 @@ class StealthOverlayApp:
         Restore is guaranteed in ``finally``: even if capture or OCR raises,
         the overlay is never left hidden and the button returns to READY.
 
-        Set KIYRA_SCREENSHOT_REGION=1 to enable manual region selection
-        (click-and-drag). Defaults to full-screen capture for backward
-        compatibility with automated/test environments.
+        Only a completed drag can trigger capture.
         """
         was_viewable = True
         restored = False
@@ -1308,31 +1315,24 @@ class StealthOverlayApp:
             hide_done.wait(timeout=2.0)
             time.sleep(0.03)
 
-            # Manual region selection is always required in production.
-            # The environment variable override has been removed;
-            # the RegionSelector is shown unconditionally.
-            use_region = True
+            def _start_region():
+                selector = self.RegionSelector(self.root, self._on_region_complete)
+                self._region_selector = selector
+                selector.start()
 
-            if use_region:
-                # ── Manual region selection on the Tk thread ──────────────────
-                def _start_region():
-                    selector = self.RegionSelector(self.root, self._on_region_complete)
-                    selector.start()
-                    self._region_selector = selector
-
-                self._safe_after(_start_region)
-                if not self._region_event.wait(timeout=120.0):
-                    raise RuntimeError("Region selection timed out")
-                bbox = self._region_bbox
-                self._region_selector = None
-                if bbox is None:
-                    raise RuntimeError("Region selection cancelled — no area chosen")
-
-                # Capture only the user-selected region
-                shot = ScreenshotCapture().capture_region(bbox)
-            else:
-                # Full-screen capture (default, backward-compatible)
-                shot = ScreenshotCapture().capture()
+            self._safe_after(_start_region)
+            if not self._region_event.wait(timeout=120.0):
+                def cancel_selector():
+                    if self._region_selector is not None:
+                        self._region_selector.cancel()
+                self._safe_after(cancel_selector)
+                raise RuntimeError("Region selection timed out")
+            bbox = self._region_bbox
+            self._region_selector = None
+            if bbox is None:
+                self._restore_overlay_after_capture()
+                return
+            shot = ScreenshotCapture().capture_region(bbox)
 
             self._restore_overlay_after_capture()
             restored = True
@@ -1384,8 +1384,13 @@ class StealthOverlayApp:
                 "Content-Type": f"multipart/form-data; boundary={boundary}"}),
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            return json.loads(resp.read())
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            if exc.code == 422:
+                raise RuntimeError("OCR unavailable or unreadable crop. Check OCR and retry.") from exc
+            raise
 
     def _screenshot_format_note(self, qi: QuestionInput) -> str:
         """Optional prompt note for code screenshots (empty for the rest).
@@ -1430,10 +1435,10 @@ class StealthOverlayApp:
         )
 
         def show():
-            # The OCR'd question becomes the live transcript, so the single
-            # transcript display is the one source of truth (no duplicate box).
-            self._set_live_text(question)
+            # Preview the OCR text without replacing the pending voice turn.
             self._switch_tab(False)
+            self._set_live_text("\n".join(filter(None, [*self._transcript_history,
+                                                        self._live_transcript, question])))
 
         self._safe_after(show)
         self._submit_question(
@@ -1563,6 +1568,32 @@ class StealthOverlayApp:
         except Exception:
             return False
 
+    @staticmethod
+    def _overlay_cursor(event):
+        # Entries, Text and themed widgets can install their own defaults.
+        widget = event.widget
+        try:
+            if "cursor" in widget.keys() and str(widget.cget("cursor")) != "crosshair":
+                widget.configure(cursor="arrow")
+        except (tk.TclError, AttributeError):
+            pass  # Native combobox popups may not have a Python widget.
+
+    def _zoom_answer(self, step):
+        self._answer_size = max(10, min(22, self._answer_size + step)) if step else _fs(11)
+        for frame in self._answer_widgets:
+            for child in frame.winfo_children():
+                if isinstance(child, tk.Text):
+                    family = self.mono_family if child.cget("bg") == self.code_bg else self.font_family
+                    child.configure(font=(family, self._answer_size))
+                    child.tag_configure("topic", font=(self.font_family, self._answer_size + 1, "bold"))
+                    self._resize_section_text(child)
+                elif isinstance(child, tk.Frame):
+                    for label in child.winfo_children():
+                        if isinstance(label, tk.Label):
+                            label.configure(font=(self.font_family, self._answer_size + 1, "bold"))
+        self._schedule_answer_reflow()
+        return "break"
+
     def _render_section(self, title: str, body_txt: str, icon: str = "", accent=None,
                         code: bool = False, numbered: bool = False):
         """Render one titled answer section with optional code/numbered styling."""
@@ -1571,18 +1602,18 @@ class StealthOverlayApp:
         head = tk.Frame(frame, bg=self.card_bg)
         head.pack(fill=tk.X, padx=10, pady=(8, 2))
         tk.Label(head, text=f"{icon} {title}".strip(), bg=self.card_bg,
-                 fg=accent or self.text_primary, font=(self.font_family, _fs(12), "bold")).pack(anchor="w")
+                 fg=accent or self.text_primary, font=(self.font_family, self._answer_size + 1, "bold")).pack(anchor="w")
         txt = tk.Text(
             frame, height=max(2, body_txt.count("\n") + 2),
             bg=self.code_bg if code else self.card_bg,
             fg="#d7f0e8" if code else self.text_primary,
-            font=(self.mono_family, _fs(11)) if code else (self.font_family, _fs(11)),
+            font=(self.mono_family, self._answer_size) if code else (self.font_family, self._answer_size),
             wrap=tk.WORD, relief=tk.FLAT, borderwidth=0,
             padx=10, pady=6, highlightthickness=0, spacing1=1, spacing3=1
         )
         if code:
             txt.config(fg="#d7f0e8", bg=self.code_bg,
-                       font=(self.mono_family, _fs(11)))
+                       font=(self.mono_family, self._answer_size))
         txt.pack(fill=tk.X)
         txt.insert("1.0", body_txt)
         txt.config(state=tk.DISABLED)
@@ -1611,11 +1642,16 @@ class StealthOverlayApp:
         if txt is None:
             return
         body = txt.get("1.0", "end-1c")
-        if "Definition:" not in body or "\x60\x60\x60" in body or "~~~" in body:
+        if "\x60\x60\x60" in body or "~~~" in body:
             return
         txt.tag_configure("topic", foreground=self.accent_color,
-                          font=(self.font_family, _fs(12), "bold"))
+                          font=(self.font_family, self._answer_size + 1, "bold"))
         txt.tag_configure("topic_label", foreground=self.accent_color)
+        for heading in re.finditer(
+                r"(?im)^(Definition|Working Mechanism|Overview|Key Differences|Explanation|"
+                r"Answer|Details|Approach|Time Complexity|Space Complexity|Edge Cases|"
+                r"Situation|Task|Action|Result|Root Cause|Implementation)(?=$|:)", body):
+            txt.tag_add("topic", f"1.0+{heading.start()}c", f"1.0+{heading.end()}c")
         for match in re.finditer(r"(?m)^(?:([^\n]{1,48})\n)?(Definition:)|^(Details:)", body):
             if match[1]:
                 txt.tag_add("topic", f"1.0+{match.start(1)}c", f"1.0+{match.end(1)}c")
@@ -2026,25 +2062,31 @@ class StealthOverlayApp:
                     self.websocket = ws
                     self.ws_connected = True
                     self._ui_set_status("Connected ✓", ok=True)
-                    backoff = 1.0
-
-                    sender = asyncio.create_task(self._ws_sender())
-                    receiver = asyncio.create_task(self._ws_receiver())
-                    done, pending = await asyncio.wait(
-                        [sender, receiver],
-                        return_when=asyncio.FIRST_EXCEPTION
-                    )
-                    for t in pending:
-                        t.cancel()
-            except Exception as e:
-                self.ws_connected = False
-                if self._stop_event.is_set():
-                    return  # shutting down — don't sleep on a stopping loop
-                self._ui_set_status(f"Disconnected ({backoff:.0f}s)", ok=False)
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30.0)
+                    started = time.monotonic()
+                    tasks = [asyncio.create_task(self._ws_sender()),
+                             asyncio.create_task(self._ws_receiver())]
+                    try:
+                        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        self.ws_connected = False
+                        for task in tasks:
+                            task.cancel()
+                        await asyncio.gather(*tasks, return_exceptions=True)
+                    if time.monotonic() - started >= 10:
+                        backoff = 1.0
+            except Exception as exc:
+                print(f"[WS] Connection failed: {type(exc).__name__}")
             finally:
                 self.ws_connected = False
+                self.websocket = None
+            if self._stop_event.is_set():
+                return
+            if self._assistant_state == "generating":
+                self._ui_turn_error({"code": "answer_generation_failed",
+                                     "message": "Disconnected. Retry after reconnecting."})
+            self._ui_set_status(f"Disconnected ({backoff:.0f}s)", ok=False)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 30.0)
 
     async def _ws_sender(self):
         """Send audio frames as binary."""
@@ -2238,8 +2280,15 @@ class StealthOverlayApp:
     def _ui_listening_started(self, payload: dict):
         self._listening_active = bool(payload.get("listening", True))
         self._server_state = payload.get("state") or "LISTENING"
-        # Auto re-arm preserves live transcript; only clear_inputs() resets it
-        # The live transcript and partial are preserved until explicitly cleared
+        # Display history is separate from the text submitted on the next SEND.
+        if payload.get("turn_id") and payload["turn_id"] == getattr(self, "_display_turn", None):
+            self._set_send_enabled(bool(payload.get("can_send")))
+            return
+        if self._live_transcript.strip():
+            self._transcript_history.append(self._live_transcript.strip())
+        self._live_transcript = ""
+        self._live_partial = ""
+        self._display_turn = payload.get("turn_id")
         self._turn_submitted = False
         self._set_send_enabled(False)
         self._start_timer()
@@ -2255,11 +2304,15 @@ class StealthOverlayApp:
         self._safe_after(self._render_live)
 
     def _ui_transcript_partial(self, payload: dict):
+        if getattr(self, "_display_turn", None) == "awaiting-rearm":
+            return
         self._live_partial = payload.get("text") or payload.get("partial") or ""
         self._safe_after(self._render_live)
 
     def _ui_transcript_segment(self, payload: dict):
         """Append one finalized VAD segment — this never submits anything."""
+        if payload.get("turn_id") and getattr(self, "_display_turn", None) not in (None, payload["turn_id"]):
+            return
         text = payload.get("current")
         if text is None:
             seg = payload.get("text") or ""
@@ -2282,7 +2335,25 @@ class StealthOverlayApp:
 
     def _ui_turn_error(self, payload: dict):
         code = payload.get("code") or ""
-        if code == "already_generating":
+        if code in ("answer_generation_failed", "provider_unavailable"):
+            if self._is_stale_request(payload.get("request_id")):
+                return
+            def failed():
+                if self._is_stale_request(payload.get("request_id")):
+                    return
+                self._assistant_state = "ready"
+                self._active_gen_question = None
+                self._stream_buffer = ""
+                self._answer_replace_pending = False
+                self._cancel_answer_auto_hide()
+                self._set_send_enabled(bool(self._live_transcript.strip()))
+                self._paint_dot(False)
+                self.lbl_inference.config(text="Answer failed. Check the model or connection and retry.")
+                if self._stable_answer_txt is None or self._stable_answer_txt.get(
+                        "1.0", "end-1c").strip() in ("", "Generating…"):
+                    self._render_answer({"answer": "No answer received. Please retry."})
+            self._safe_after(failed)
+        elif code == "already_generating":
             self._set_send_enabled(False)
         elif code in ("empty_turn", "too_short"):
             # Turn kept and unfrozen: the user can keep speaking or retry.
@@ -2404,7 +2475,7 @@ class StealthOverlayApp:
         if self._listening_panel is None or not hasattr(self, "txt_live"):
             return
         try:
-            body = self._live_transcript or self._live_partial or ""
+            body = "\n".join([*self._transcript_history, self._live_transcript or ""]).strip()
             self.txt_live.config(state=tk.NORMAL)
             self.txt_live.delete("1.0", tk.END)
             if self._live_partial and self._listening_active:
@@ -2535,8 +2606,16 @@ class StealthOverlayApp:
                 self.entry_manual.config(fg=self.text_secondary)
         except Exception:
             pass
+        self._transcript_history = []
         self._live_transcript = ""
         self._live_partial = ""
+        if self._listening_mode and self._listening_active and self._assistant_state != "generating":
+            previous_turn = getattr(self, "_display_turn", None)
+            self._display_turn = "awaiting-rearm"
+            if self._send_ws_message({"type": "listening.start", "payload": {}}):
+                self._set_send_enabled(False)
+            else:
+                self._display_turn = previous_turn
         try:
             if hasattr(self, "_listening_panel") and self._listening_panel is not None \
                     and self._listening_panel.winfo_exists():
@@ -2793,7 +2872,7 @@ class StealthOverlayApp:
                 mini, text="K",
                 bg=self.card_bg, fg=self.success_color,
                 font=(self.font_family, _fs(15), "bold"), relief=tk.FLAT,
-                borderwidth=0, highlightthickness=0, cursor="hand2",
+                borderwidth=0, highlightthickness=0, cursor="arrow",
                 activebackground=self.card_bg, activeforeground=self.success_color,
             )
             btn.pack(fill=tk.BOTH, expand=True)
@@ -2928,7 +3007,10 @@ class StealthOverlayApp:
             self._latest_detected = self._current_question
 
         def cb():
-            self._set_live_text(self._current_question or LIVE_PLACEHOLDER)
+            if self._listening_mode and (self._transcript_history or self._live_transcript):
+                self._render_live()
+            else:
+                self._set_live_text(self._current_question or LIVE_PLACEHOLDER)
 
         self._safe_after(cb)
 
@@ -2953,6 +3035,7 @@ class StealthOverlayApp:
                 # previous answer must die NOW — it must never clear a
                 # mid-stream answer.
                 self._cancel_answer_auto_hide()
+                self.lbl_inference.config(text="")
                 print("[UI] Answer generation started")
                 self._assistant_state = "generating"
                 self._stream_buffer = ""
@@ -3139,9 +3222,18 @@ class StealthOverlayApp:
     def _ui_update_answer(self, payload: dict):
         """Display the FINAL answer. The auto-hide countdown starts ONLY here,
         after answer.generated — never while an answer is generating."""
+        if not (payload.get("answer") or "").strip():
+            self._ui_turn_error({"code": "answer_generation_failed",
+                                 "request_id": payload.get("request_id"),
+                                 "message": "No answer received. Check the model and retry."})
+            return
         def cb():
             self._assistant_state = "ready"
-            self._stream_buffer = payload.get("answer", "") or ""
+            self._active_gen_question = None
+            self._stream_buffer = payload["answer"]
+            warnings = payload.get("quality_warnings") or []
+            self.lbl_inference.config(text=("Check answer: " + ", ".join(warnings))[:85]
+                                      if warnings else "")
             self._render_answer(payload)
             print(f"[UI] Answer generation completed chars={len(self._stream_buffer)}")
             self._cancel_answer_auto_hide()
@@ -3371,10 +3463,8 @@ class StealthOverlayApp:
                     return
                 self._req_manual_rest(q)
             except Exception as e:
-                def cb():
-                    self._render_section("Answer", f"Request failed: {e}", icon="◆",
-                                         accent=self.danger_color)
-                self._safe_after(cb)
+                self._ui_turn_error({"code": "answer_generation_failed",
+                                     "message": f"Request failed ({type(e).__name__}). Retry."})
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3390,8 +3480,7 @@ class StealthOverlayApp:
         )
         with _ur.urlopen(req, timeout=90) as resp:
             data = json.loads(resp.read())
-        if data.get("answer"):
-            self._safe_after(lambda: self._ui_update_answer(data))
+        self._ui_update_answer(data)
 
     def generate_latest_answer(self):
         """Refresh the answer for the latest detected question (manual refresh).
@@ -3534,9 +3623,10 @@ def _ensure_model_server(autostart: bool = True,
             else "--no-model given and nothing answers on /v1/models")
 
     ready, message = launcher.ensure()
-    if not ready or not launcher.started_here:
-        return None, ready, message
-    return launcher, True, message
+    if ready:
+        ready, detail = launcher.probe_generation()
+        message += f" | {detail}"
+    return launcher if launcher.started_here else None, ready, message
 
 
 def _parse_args(argv):
@@ -3677,10 +3767,7 @@ def main(argv=None):
             autostart=True, startup_timeout=opts["startup_timeout"])
         print(f"[Model] {model_message}")
         if not model_ready:
-            print("[Model] WARNING: inference will fail until llama-server is "
-                  "up. Start it manually with:\n"
-                  "            python llama_server.py\n"
-                  "          (or pass --no-model to silence this)")
+            print("[Model] WARNING: generation unverified. Check the model server log.")
 
     # 1. Backend: reuse if healthy, otherwise start it and wait for /health.
     if not opts["autostart"]:

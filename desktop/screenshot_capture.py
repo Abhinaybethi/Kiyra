@@ -86,8 +86,10 @@ class ScreenshotCapture:
     def capture_region(self, bbox) -> ScreenshotInput:
         """Capture a specific rectangular region (left, top, right, bottom).
 
-        Falls back to full-screen capture if the region is invalid.
+        Reject invalid regions before invoking either capture backend.
         """
+        if not bbox or len(bbox) != 4 or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            raise ValueError("Choose a non-empty screenshot region")
         if self.prefer_pil and ImageGrab is not None:
             try:
                 return self._capture_region_pil(bbox)
@@ -100,6 +102,10 @@ class ScreenshotCapture:
         if right <= left or bottom <= top:
             raise ValueError(f"Invalid region bbox: {bbox}")
         image = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
+        # Short one-line crops benefit from larger glyphs for OCR.
+        if image.height < 80 and image.width <= 2048:
+            from PIL import Image
+            image = image.resize((image.width * 2, image.height * 2), Image.Resampling.LANCZOS)
         bio = io.BytesIO()
         image.save(bio, format="PNG")
         data = bio.getvalue()

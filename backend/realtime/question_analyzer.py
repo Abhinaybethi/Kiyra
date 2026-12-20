@@ -574,7 +574,9 @@ def analyze_question(
     # Follow-up continuity: a follow-up with no explicit signal that continues
     # a coding question keeps producing code ("now add authentication").
     if (analysis.intent == "general" and not analysis.requires_code
-            and previous is not None and previous.requires_code):
+            and previous is not None and previous.requires_code
+            and (followup or re.match(r"^(?:now |then )?(?:add|redo|rewrite|modify|optimize|convert|extend|implement)\b", raw))
+            and not re.fullmatch(r"(why|how|explain that|give an example)[ ?.]*", raw)):
         analysis.intent = previous.intent
         analysis.requires_code = True
         analysis.question_type = previous.question_type or "code_generation"
