@@ -63,7 +63,7 @@ LLAMA_LOG = os.environ.get(
 # forrtl handler — these flags were verified to yield GetConsoleWindow()==0).
 _FLAGS = (subprocess.CREATE_NEW_PROCESS_GROUP
           | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
-          | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+          | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)) if os.name == "nt" else 0
 
 _HEALTH_RE = re.compile(r"\"model\"|\"id\"")
 _OFFLOAD_RE = re.compile(
@@ -94,6 +94,7 @@ class LlamaCppServerManager:
         self.host = host
         self.cpu_bin = cpu_bin
         self.gpu_bin = gpu_bin
+        self._vulkan_device = None
         self.log_path = log_path
         self.gpu_layers = gpu_layers
         self.proc = None
@@ -142,12 +143,29 @@ class LlamaCppServerManager:
         dlls = os.listdir(os.path.dirname(GPU_BIN))
         return any(re.fullmatch(r"cudart64_\d+\.dll", d) for d in dlls)
 
+    def _nvidia_vulkan(self) -> str | None:
+        """Resolve the installed build's device ID, including hybrid laptops."""
+        try:
+            result = subprocess.run(
+                [self.gpu_bin, "--list-devices"], capture_output=True,
+                text=True, errors="replace", timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if result.returncode:
+            return None
+        for line in (result.stdout + "\n" + result.stderr).splitlines():
+            match = re.match(r"\s*(Vulkan\d+):\s*.*\bNVIDIA\b", line, re.I)
+            if match:
+                return match.group(1)
+        return None
+
     def _effective_cpu_bin(self) -> str:
         """Binary to use for CPU-only inference.
 
         Prefer the dedicated CPU build; when it is missing (e.g. its temp dir
         was cleaned) fall back to the CUDA build, which bundles the same ggml
-        CPU backends — CPU-only inference works there too via ``-n-gpu-layers
+        CPU backends — CPU-only inference works there too via ``-ngl
         0``. Falls back to the configured CPU path only so ``Popen`` can raise
         its original, informative error when nothing is available.
         """
@@ -168,14 +186,23 @@ class LlamaCppServerManager:
         cpu_bin = self._effective_cpu_bin()
         cmd = [cpu_bin, "-m", self.model, "--port", str(self.port),
                "--host", self.host]
+        if os.path.basename(self.model).lower() == "bonsai-8b-q1_0.gguf":
+            cmd += ["-c", "4096", "--alias", "bonsai-8b"]
         if cpu_bin == self.gpu_bin:
-            # CUDA build running CPU-only: pin zero GPU offload explicitly so a
+            # Shared build running CPU-only: pin zero GPU offload explicitly so a
             # stray default can never try to touch a (possibly absent) GPU.
-            cmd += ["-n-gpu-layers", "0"]
+            cmd += ["-ngl", "0"]
         self.command = list(cmd)
         return cmd
 
     def _gpu_command(self, port: int, layers: int) -> list[str]:
+        if self._vulkan_device:
+            cmd = [self.gpu_bin, "-m", self.model, "--port", str(port),
+                   "--host", self.host, "-ngl", str(layers),
+                   "-dev", self._vulkan_device, "-c", "4096"]
+            if os.path.basename(self.model).lower() == "bonsai-8b-q1_0.gguf":
+                cmd += ["--alias", "bonsai-8b"]
+            return cmd
         return [self.gpu_bin, "-m", self.model, "--port", str(port),
                 "--host", self.host,
                 "--n-gpu-layers", str(layers), "-lv", "5"]
@@ -221,6 +248,7 @@ class LlamaCppServerManager:
         """Parse the startup log for GPU proof: layers offloaded + device.
         Returns {} when the log proves NO GPU acceleration was used."""
         text = self._read_log(log_path or self.log_path)
+        text = text.rsplit("===== llama-server start =====", 1)[-1]
         ev = {}
         if requested_layers:
             ev["requested_layers"] = requested_layers
@@ -257,9 +285,14 @@ class LlamaCppServerManager:
         Returns a report dict: {proc, mode, command, evidence, health_s}.
         Raises RuntimeError only when even the CPU fallback could not start
         (a real outage — not something we silently swallow)."""
-        gpu = detect_gpu = self.detect_gpu()
+        gpu = self.detect_gpu() if prefer_gpu else None
+        cuda = bool(gpu and self.gpu_binary_ready())
+        self._vulkan_device = self._nvidia_vulkan() if prefer_gpu and not cuda else None
+        if self._vulkan_device:
+            print(f"[llama] Probing NVIDIA {self._vulkan_device}")
+            gpu = gpu or {"name": self._vulkan_device, "vram_mib": None, "driver": None}
 
-        if prefer_gpu and gpu and self.gpu_binary_ready():
+        if cuda or self._vulkan_device:
             result = self._try_gpu(gpu)
             if result is not None:
                 self.evidence = result["evidence"]
@@ -268,15 +301,12 @@ class LlamaCppServerManager:
 
         # CPU fallback (Part 5): log the GPU failure reason, never crash.
         self.mode = "cpu"
-        reason = None
-        if not gpu:
-            reason = "no NVIDIA GPU detected (nvidia-smi unavailable)"
-        elif not self.gpu_binary_ready():
-            reason = ("CUDA llama-server binary/cudart missing under "
-                      + os.path.dirname(self.gpu_bin))
+        if not prefer_gpu:
+            reason = "CPU requested"
+        elif not cuda and not self._vulkan_device:
+            reason = "no usable CUDA or NVIDIA Vulkan device detected"
         else:
-            reason = (self.evidence.get("reason")
-                      or "GPU probe failed/could not prove offload")
+            reason = self.evidence.get("reason") or "GPU offload unverified"
         print(f"[llama] mode=CPU (fallback reason: {reason})")
         self.evidence = {"reason": reason,
                          "cmd": self.build_command("cpu")}
@@ -291,7 +321,7 @@ class LlamaCppServerManager:
         return self._report()
 
     def _try_gpu(self, gpu: dict) -> dict | None:
-        """Probe CUDA offload on a SCRATCH port; promote only with proof."""
+        """Probe GPU offload on a SCRATCH port; promote only with proof."""
         scratch = self._scratch_port()
         attempts = [self.gpu_layers, 32]
         for i, layers in enumerate(attempts):
