@@ -60,3 +60,28 @@ class SpokenLiveTests(unittest.TestCase):
         for text, required in [("```python\n# Keep this\npass\n```", False),
                                ("Use a loop. Iterate once.", True)]:
             self.assertEqual(live_answer(text, "", "conceptual", required), text)
+
+
+class TopicTests(unittest.TestCase):
+    question = "what is a nodejs and expressjs ?"
+
+    def test_two_topics(self):
+        prompt = realtime_system(question=self.question)
+        self.assertIn("Node.js\nDefinition: ...\nDetails: ...\n\nExpress.js", prompt)
+        self.assertIn("No code", prompt)
+        answer = "Node.js is a runtime. It uses V8. Express.js is a framework. It routes requests."
+        expected = ("Node.js\nDefinition: Node.js is a runtime.\nDetails: It uses V8.\n\n"
+                    "Express.js\nDefinition: Express.js is a framework.\nDetails: It routes requests.")
+        for source in (answer, expected):
+            self.assertEqual(live_answer(source, self.question, "conceptual", False), expected)
+
+    def test_lists_and_guards(self):
+        from realtime.formatting import definition_topics
+        self.assertEqual(definition_topics("Explain EC2, S3, RDS, Nginx and PM2?"),
+                         ["EC2", "S3", "RDS", "Nginx", "PM2"])
+        for q in ("What is Node.js and how does it work?", "Compare Node.js and Express.js",
+                  "Explain Node.js and Express.js with code", "What is Node.js?"):
+            self.assertFalse(definition_topics(q))
+        self.assertIn("CODING QUESTION OVERRIDE", realtime_system(question=self.question, requires_code=True))
+        partial = "Node.js runs JavaScript."
+        self.assertEqual(live_answer(partial, self.question, "conceptual", False), partial)

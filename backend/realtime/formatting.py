@@ -112,11 +112,72 @@ def trim_dangling_sentence(text: str) -> str:
         return text
 
 
+def definition_topics(question: str) -> list[str]:
+    """Only short lists of nouns, never comparison or action clauses."""
+    match = re.fullmatch(r"\s*(?:what (?:is|are)|what's|define|explain)\s+(.+?)\s*[?.!]*\s*",
+                         question or "", re.I)
+    if not match:
+        return []
+    body = match[1]
+    if re.search(r"\b(how|why|when|what|which|compare|versus|vs|difference|between|"
+                 r"with|code|write|show|give|your|their|my|together|pros|cons|"
+                 r"advantages|disadvantages|work|does|do|used|relationship)\b", body, re.I):
+        return []
+    parts = re.split(r",\s*(?:and\s+)?|\s+and\s+", body, flags=re.I)
+    if not 2 <= len(parts) <= 6:
+        return []
+    names = {"nodejs": "Node.js", "node.js": "Node.js", "expressjs": "Express.js",
+             "express.js": "Express.js"}
+    result = []
+    for part in parts:
+        name = re.sub(r"^(?:a|an|the)\s+", "", part.strip(), flags=re.I)
+        if not re.fullmatch(r"[\w.+#-]+(?: [\w.+#-]+){0,3}", name) or len(name) > 48:
+            return []
+        result.append(names.get(name.lower(), name))
+    return result
+
+
+def topic_answer(text: str, topics: list[str]) -> str:
+    """Split even unlabelled prose only at verified topic boundaries."""
+    sections = []
+    start = 0
+    for topic in topics:
+        key = re.escape(topic).replace(r"\.", r"\.?")
+        match = re.search(r"(?:^|(?<=[.!?])\s+|\n+)\s*(?:\d+[.)]\s*)?" + key +
+                          r"(?=\s|:|$)", text[start:], re.I)
+        if not match:
+            return text
+        pos = start + match.start()
+        if sections:
+            sections[-1].append(text[start:pos])
+        elif text[:pos].strip():
+            return text
+        start += match.end()
+        sections.append([topic])
+    sections[-1].append(text[start:])
+    out = []
+    for name, raw in sections:
+        body = re.sub(r"^definition\s*:\s*", "", raw.lstrip(" \t:\n"), flags=re.I)
+        if not body:
+            return text
+        if raw.startswith(" ") and re.match(r"^(is|are|runs|provides|lets|uses|helps)\b", body, re.I):
+            body = name + " " + body
+        parts = re.split(r"\s+details\s*:\s*", body, maxsplit=1, flags=re.I)
+        if len(parts) == 1:
+            parts = re.split(r"(?<=[.!?])\s+(?=[A-Z])", body, maxsplit=1)
+        out.append(name + "\nDefinition: " + parts[0].strip() +
+                   ("\nDetails: " + parts[1].strip() if len(parts) > 1 else ""))
+    return "\n\n".join(out)
+
+
 def live_answer(text: str, question: str, qtype: str, requires_code: bool) -> str:
     """Label completed prose only. Never synthesize missing content."""
     if (not text or requires_code or qtype not in ("conceptual", "behavioral")
             or "```" in text or "~~~" in text):
         return text
+    topics = definition_topics(question) if qtype == "conceptual" else []
+    if topics:
+        return topic_answer(text, topics)
     if re.match(r"^(Definition|Answer|Overview|Summary|Approach):?\s*\n", text):
         return text
     if qtype == "behavioral" or re.search(r"\b(your|yourself|you built)\b", question, re.I):
