@@ -184,3 +184,91 @@ def test_arrow_everywhere_except_region():
             widget.configure.assert_not_called()
         else:
             widget.configure.assert_called_once_with(cursor="arrow")
+
+
+def test_live_prose_budgets():
+    from realtime.prompts import live_prose_request
+    memory = SessionMemory()
+    def prompt(q, kind="conceptual"):
+        return live_prose_request("full", "context", 810, question=q,
+                                  analysis=analyze_question(q), resolution=memory.resolve(q), qtype=kind)
+    assert prompt("What is JavaScript?")[2] == 96
+    assert prompt("Explain middleware in Express.")[2] == 96
+    assert prompt("What is Node.js and Express.js?")[2] == 160
+    assert prompt("What is curring and throtlling?")[2] == 160
+    memory.record_turn(Turn("What is curring and throtlling?", "Two techniques."))
+    _, question, limit = prompt("Give an example of the second technique.")
+    assert "Throttling" in question and limit == 96
+    for q in ("What is your project?", "Explain closures in depth",
+              "What is Node.js and how does it work?", "Explain the system design"):
+        assert prompt(q) == ("full", "context", 810)
+    assert prompt("Write a JS function", "coding")[2] == 810
+
+
+def test_heading_variants():
+    from realtime.formatting import live_answer
+    text = ("Node.js\nDefinition\nA JavaScript runtime.\nWorking Mechanism\nRuns with V8.\n\n"
+            "Express.js\nDefinition\nA web framework.\nDetails\nRoutes requests.")
+    result = live_answer(text, "What is Node.js and Express.js?", "conceptual", False)
+    assert result.count("Definition:") == result.count("Details:") == 2
+    assert "Runs with V8." in result and "Routes requests." in result
+
+
+def test_checker_timeout_continues_into_voice(monkeypatch, capsys):
+    import check_live as check
+    from unittest.mock import AsyncMock
+    sockets = []
+    async def connect(*args, **kwargs):
+        ws = AsyncMock()
+        sockets.append(ws)
+        return ws
+    async def receive(ws, targets):
+        if "answer.generated" in targets:
+            if ws is sockets[0]:
+                await asyncio.sleep(10)
+            return "answer.generated", {"answer": "index"}
+        return next(iter(targets)), {"live_prose_version": 1}
+    monkeypatch.setattr(check, "QUESTIONS", (("One", ("one",), 5), ("Two", ("two",), 5),
+                                             ("Three", ("three",), 5)))
+    monkeypatch.setattr(check, "VOICE", (("What is an index?", "index"),))
+    monkeypatch.setattr(check, "ModelServerLauncher", lambda: SimpleNamespace(
+        probe_generation=lambda: (True, "ok")))
+    monkeypatch.setattr(check, "_create_live_session", lambda *a, **kw: 123)
+    monkeypatch.setattr(check.websockets, "connect", connect)
+    monkeypatch.setattr(check, "receive", receive)
+    monkeypatch.setattr(check, "speak", AsyncMock())
+    args = SimpleNamespace(code=False, voice=True, voice_only=False, timeout=.02, show_answers=False)
+    with pytest.raises(SystemExit, match="Review turns"):
+        asyncio.run(check.run(args))
+    assert len(sockets) == 2 and sockets[0].close.await_count == 1
+    check.speak.assert_awaited_once()
+    assert "TimeoutError" in capsys.readouterr().out
+
+
+def test_vulkan_per_layer_evidence(tmp_path):
+    from llama_server import LlamaCppServerManager
+    path = tmp_path / "probe"
+    path.write_text("layer 0 assigned to device Vulkan1\nlayer 1 assigned to device CPU")
+    assert LlamaCppServerManager()._offload_evidence(str(path))["offloaded_count"] == 1
+
+
+def test_stream_metrics_preserve_text():
+    from ai.provider import BonsaiProvider
+    import httpx
+
+    async def run():
+        def handler(request):
+            assert "stream_metrics" not in json.loads(request.content)
+            rows = [{"choices": [{"delta": {"content": "Hello"}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "length"}],
+                     "timings": {"predicted_per_second": 8.5}}]
+            return httpx.Response(200, text="".join("data: " + json.dumps(r) + "\n\n"
+                                                   for r in rows) + "data: [DONE]\n")
+        provider = BonsaiProvider(base_url="http://127.0.0.1:8080/v1", model="bonsai-8b")
+        metrics = {}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider._client = client
+            stream = await provider.complete([], stream=True, stream_metrics=metrics)
+            assert [part async for part in stream] == ["Hello"]
+        assert metrics == {"finish_reason": "length", "tokens_per_second": 8.5}
+    asyncio.run(run())

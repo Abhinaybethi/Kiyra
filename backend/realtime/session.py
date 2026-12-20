@@ -72,7 +72,7 @@ from realtime.memory import ContextBuilder, Resolution, RetrievalCache, SessionM
 from realtime.formatting import answer_issues, live_answer, plain_answer, trim_dangling_sentence
 from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
-from realtime.prompts import realtime_system, qtype_for_question
+from realtime.prompts import live_prose_request, realtime_system, qtype_for_question
 from realtime.transcription import final_stt_busy, transcribe_with_lock
 from realtime.transcript import (
     InterviewTranscriptBuffer,
@@ -481,6 +481,7 @@ class LiveSession:
     async def run(self):
         """Main WebSocket loop."""
         await self.send(EventType.SESSION_CONNECTED, {
+            "live_prose_version": 1,
             "session_id": self.session.id,
             "mode": self.session.mode,
             "profile": {
@@ -1827,6 +1828,10 @@ class LiveSession:
                 project_evidence=project_evidence or None,
                 qtype=qtype,
             )
+            if not note and source != "screenshot":
+                system, user_prompt, per_type_max = live_prose_request(
+                    system, user_prompt, per_type_max, question=question,
+                    analysis=analysis, resolution=resolution, qtype=qtype)
             if note:
                 user_prompt = f"{user_prompt}\n\n{note}"
             perf.mark("prompt_construction")
@@ -1837,6 +1842,7 @@ class LiveSession:
 
             perf.mark("llm_request")
             llm_call_t = time.monotonic()
+            metrics = {}
             stream = await self.provider.complete(
                 [
                     {"role": "system", "content": system},
@@ -1846,6 +1852,7 @@ class LiveSession:
                 temperature=per_type_temp,
                 max_tokens=per_type_max,
                 request_id=request_id,
+                **({"stream_metrics": metrics} if getattr(self.provider, "provider_label", "") == "bonsai" else {}),
             )
             perf.span("llm_request_ms", llm_call_t)
 
@@ -1933,7 +1940,7 @@ class LiveSession:
             # A generation stopped by the token cap ends mid-sentence. Cut it
             # back to the last complete sentence so the candidate never reads
             # a broken sentence to the interviewer.
-            if (getattr(self.provider, "last_done_reason", None) == "length"
+            if (metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length"
                     and answer):
                 trimmed = trim_dangling_sentence(answer)
                 if trimmed != answer:
@@ -1963,6 +1970,8 @@ class LiveSession:
             if not answer.strip():
                 raise AIProviderError("No answer generated. Check model availability and retry.")
             issues = answer_issues(answer, question, qtype)
+            if metrics.get("finish_reason") == "length":
+                issues.append("Output limit reached")
             perf.mark("generation_complete")
             perf.span("generation_ms", first_token_t or llm_call_t)
             self._answers_generated += 1
@@ -1977,7 +1986,7 @@ class LiveSession:
                 prompt_tokens=getattr(self.provider, "last_prompt_tokens", None),
                 completion_tokens=getattr(
                     self.provider, "last_completion_tokens", None),
-                truncated=(getattr(self.provider, "last_done_reason", None)
+                truncated=(metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None))
                            == "length"),
                 load_ms=getattr(self.provider, "last_load_ms", None),
                 prefill_ms=getattr(self.provider, "last_prompt_eval_ms", None),
@@ -1995,6 +2004,7 @@ class LiveSession:
             await self.send(EventType.ANSWER_GENERATED, {
                 "answer": answer,
                 "quality_warnings": issues,
+                "generation_metrics": metrics,
                 "key_points": [],
                 "star": None,
                 "follow_up_questions": [],
@@ -2243,11 +2253,15 @@ class LiveSession:
                 project_evidence=project_evidence or None,
                 qtype=qtype,
             )
+            system, user_prompt, per_type_max = live_prose_request(
+                system, user_prompt, per_type_max, question=question,
+                analysis=analysis, resolution=resolution, qtype=qtype)
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
             spec_perf.mark("llm_request")
             llm_call_t = time.monotonic()
+            metrics = {}
             stream = await self.provider.complete(
                 [
                     {"role": "system", "content": system},
@@ -2257,6 +2271,7 @@ class LiveSession:
                 temperature=per_type_temp,
                 max_tokens=per_type_max,
                 request_id=request_id,
+                **({"stream_metrics": metrics} if getattr(self.provider, "provider_label", "") == "bonsai" else {}),
             )
             spec_perf.span("llm_request_ms", llm_call_t)
             self._set_state(RealtimeState.STREAMING_ANSWER)
@@ -2330,6 +2345,8 @@ class LiveSession:
                 if not answer.strip():
                     raise AIProviderError("No answer generated. Check model availability and retry.")
                 issues = answer_issues(answer, question, qtype)
+                if metrics.get("finish_reason") == "length":
+                    issues.append("Output limit reached")
                 self._answers_generated += 1
                 spec_perf.mark("generation_complete")
                 spec_perf.span("generation_ms", first_token_at or llm_call_t)
@@ -2342,6 +2359,7 @@ class LiveSession:
                 await self.send(EventType.ANSWER_GENERATED, {
                     "answer": answer,
                     "quality_warnings": issues,
+                    "generation_metrics": metrics,
                     "key_points": [],
                     "star": None,
                     "follow_up_questions": [],
