@@ -46,7 +46,7 @@ def _length_note(qtype: str, mode: str = "detailed") -> str:
         words, _, parts = _LENGTH_TARGETS[qtype]
         return f"Aim for {words}. Cover {parts}. Finish cleanly."
     detail = (
-        "Describe your action and outcome only when supported. Otherwise "
+        "Use situation, task, action and result in order when supported. Otherwise "
         "explain how you would approach it."
         if qtype == "behavioral" else
         "Explain how it works. Cover every requested part in order before "
@@ -83,6 +83,11 @@ def realtime_system(mode: str = "detailed", *,
         "blank line. No headings, citations, emoji, preamble or meta commentary."
     )
 
+    if qtype == "conceptual" and not requires_code and re.search(
+            r"\b(system design|design (?:a|an|the) (?:scalable|distributed)|architecture of)\b",
+            question or "", re.I):
+        body += ("\nExplain architecture, components and data flow in order, "
+                 "then the main bottleneck and one trade-off.")
     if requires_code or qtype in ("coding", "debugging", "sql"):
         body += _coding_system_override(qtype)
 
@@ -133,7 +138,7 @@ def _coding_system_override(qtype: str = "coding") -> str:
         "\n\nCODING QUESTION OVERRIDE (ACTIVE): Name the efficient approach "
         "and why it fits the constraints in one sentence. Give one fenced code "
         "block with runnable code in the requested language. Include one usage "
-        "example with expected output and a relevant edge case. Define input "
+        "example with a short dry run, expected output and an edge case. Define input "
         "size. Explain time complexity and auxiliary space complexity in Big O "
         "from the actual operations and storage, including recursion. Distinguish "
         "average and worst case when they differ. Account for output separately."
@@ -147,7 +152,7 @@ def build_user_prompt(question: str, candidate_name: str, context: str = "",
         if context else ""
     ).format(context=context)
 
-    type_hint = "\nQuestion type: {qtype}" if qtype else ""
+    type_hint = f"\nQuestion type: {qtype}" if qtype else ""
 
     return (
         f"Interviewer question: {question}{type_hint}"

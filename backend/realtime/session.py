@@ -69,7 +69,7 @@ from realtime.audio import (
     encode_wav_float32,
 )
 from realtime.memory import ContextBuilder, Resolution, RetrievalCache, SessionMemory, Turn
-from realtime.formatting import live_answer, plain_answer, trim_dangling_sentence
+from realtime.formatting import answer_issues, live_answer, plain_answer, trim_dangling_sentence
 from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.prompts import realtime_system, qtype_for_question
@@ -1680,6 +1680,29 @@ class LiveSession:
         self._cancel_prefetch()
         self._cancel_spec()
 
+    async def _live_context(self, question, resolution, analysis, project_match,
+                            perf, top_k, max_chars, qtype):
+        """Overlap independent lookups while retaining their own deadlines."""
+        async def resume():
+            try:
+                return await asyncio.wait_for(self._bounded_rag(
+                    question, resolution=resolution, perf=perf, top_k=top_k,
+                    max_context_chars=max_chars, qtype=qtype), timeout=0.3)
+            except asyncio.TimeoutError:
+                return "", "no-rag-fastpath"
+
+        if not analysis.project_related:
+            context, note = await resume()
+            return context, note, "", None
+        async with asyncio.TaskGroup() as group:
+            rag = group.create_task(resume())
+            project = group.create_task(self._github_evidence(
+                resolution.resolved_question or question, analysis,
+                resolution, match=project_match))
+        context, note = rag.result()
+        evidence, gh_note, info = project.result()
+        return context, "|".join(filter(None, (note, gh_note))), evidence, info
+
     async def _generate_answer(self, question: str, request_id: str,
                                confidence: float,
                                perf: Optional[PerformanceTracker] = None,
@@ -1721,6 +1744,10 @@ class LiveSession:
         # and output-token cap. Coding gets more tokens (code blocks), SQL gets
         # determinism (low temp), conceptual stays tight for speed.
         qtype = qtype_for_question(resolution.resolved_question or question)
+        if analysis.intent in ("sql", "debugging", "behavioral"):
+            qtype = analysis.intent
+        elif analysis.requires_code and qtype == "conceptual":
+            qtype = "coding"
         analysis.qtype = qtype  # surface to UI / logs
         per_type_max = settings.answer_max_tokens_by_type.get(
             qtype, settings.answer_max_tokens)
@@ -1771,32 +1798,12 @@ class LiveSession:
             })
             self._set_state(RealtimeState.RETRIEVING_CONTEXT)
 
-            # Don't block LLM generation on RAG — wait only ~300ms for context.
-            # If RAG returns faster than LLM TTFT (~2-3s), we'll have context;
-            # otherwise proceed without it (non-fatal, answer still works).
-            try:
-                context, rag_note = await asyncio.wait_for(
-                    self._bounded_rag(
-                        question, resolution=resolution, perf=perf,
-                        top_k=per_type_top_k, max_context_chars=per_type_ctx_chars,
-                        qtype=qtype),
-                    timeout=0.3)
-            except asyncio.TimeoutError:
-                context, rag_note = "", "no-rag-fastpath"
+            context, rag_note, project_evidence, _info = await self._live_context(
+                question, resolution, analysis, project_match, perf,
+                per_type_top_k, per_type_ctx_chars, qtype)
             latency["rag_ms"] = perf.durations.get("rag_ms") or 0.0
             self._prefetch_context = None
             self._prefetch_question = None
-
-            # Project evidence (GitHub) — bounded, only when project-related.
-            project_evidence = ""
-            if analysis.project_related:
-                ev, gh_note, project_info = await self._github_evidence(
-                    resolution.resolved_question or question, analysis,
-                    resolution, match=project_match)
-                project_evidence = ev
-                if gh_note:
-                    rag_note = f"{rag_note}|{gh_note}"
-
             self._set_state(RealtimeState.GENERATING)
 
             memory = self._get_memory()
@@ -1953,6 +1960,9 @@ class LiveSession:
                     % (request_id, question[:80])
                 )
             answer = live_answer(answer, question, qtype, analysis.requires_code)
+            if not answer.strip():
+                raise AIProviderError("No answer generated. Check model availability and retry.")
+            issues = answer_issues(answer, question, qtype)
             perf.mark("generation_complete")
             perf.span("generation_ms", first_token_t or llm_call_t)
             self._answers_generated += 1
@@ -1984,6 +1994,7 @@ class LiveSession:
 
             await self.send(EventType.ANSWER_GENERATED, {
                 "answer": answer,
+                "quality_warnings": issues,
                 "key_points": [],
                 "star": None,
                 "follow_up_questions": [],
@@ -2054,7 +2065,7 @@ class LiveSession:
             self._set_state(RealtimeState.PROVIDER_UNAVAILABLE)
             await self.send(EventType.SESSION_ERROR, {
                 "code": "provider_unavailable",
-                "message": str(e),
+                "message": str(e), "request_id": request_id,
                 "recoverable": True,
             })
             if self._listening_mode:
@@ -2064,7 +2075,7 @@ class LiveSession:
         except AIProviderError as e:
             await self.send(EventType.SESSION_ERROR, {
                 "code": "answer_generation_failed",
-                "message": str(e),
+                "message": str(e), "request_id": request_id,
                 "recoverable": True,
             })
             if self._listening_mode:
@@ -2076,7 +2087,7 @@ class LiveSession:
             try:
                 await self.send(EventType.SESSION_ERROR, {
                     "code": "answer_generation_failed",
-                    "message": str(e),
+                    "message": str(e), "request_id": request_id,
                     "recoverable": True,
                 })
             except Exception:
@@ -2166,6 +2177,10 @@ class LiveSession:
 
         # Question-type routing for speculative path too.
         qtype = qtype_for_question(resolution.resolved_question or question)
+        if analysis.intent in ("sql", "debugging", "behavioral"):
+            qtype = analysis.intent
+        elif analysis.requires_code and qtype == "conceptual":
+            qtype = "coding"
         analysis.qtype = qtype
         per_type_top_k = settings.realtime_top_k_by_type.get(
             qtype, settings.realtime_top_k)
@@ -2202,24 +2217,9 @@ class LiveSession:
             })
             self._set_state(RealtimeState.RETRIEVING_CONTEXT)
 
-            # Don't block LLM generation on RAG — wait only ~300ms for context.
-            try:
-                context, rag_note = await asyncio.wait_for(
-                    self._bounded_rag(
-                        question, resolution=resolution, perf=spec_perf,
-                        top_k=per_type_top_k, max_context_chars=per_type_ctx_chars,
-                        qtype=qtype),
-                    timeout=0.3)
-            except asyncio.TimeoutError:
-                context, rag_note = "", "no-rag-fastpath"
-            project_evidence = ""
-            if analysis.project_related:
-                ev, gh_note, _pi = await self._github_evidence(
-                    resolution.resolved_question or question, analysis,
-                    resolution, match=project_match)
-                project_evidence = ev
-                if gh_note:
-                    rag_note = f"{rag_note}|{gh_note}"
+            context, rag_note, project_evidence, _info = await self._live_context(
+                question, resolution, analysis, project_match, spec_perf,
+                per_type_top_k, per_type_ctx_chars, qtype)
             self._set_state(RealtimeState.GENERATING)
 
             memory = self._get_memory()
@@ -2327,6 +2327,9 @@ class LiveSession:
                 await self._flush_spec(request_id, spec_perf, llm_call_t)
                 answer = plain_answer("".join(self._spec_tokens))
                 answer = live_answer(answer, question, qtype, analysis.requires_code)
+                if not answer.strip():
+                    raise AIProviderError("No answer generated. Check model availability and retry.")
+                issues = answer_issues(answer, question, qtype)
                 self._answers_generated += 1
                 spec_perf.mark("generation_complete")
                 spec_perf.span("generation_ms", first_token_at or llm_call_t)
@@ -2338,6 +2341,7 @@ class LiveSession:
                 )
                 await self.send(EventType.ANSWER_GENERATED, {
                     "answer": answer,
+                    "quality_warnings": issues,
                     "key_points": [],
                     "star": None,
                     "follow_up_questions": [],
@@ -2366,35 +2370,19 @@ class LiveSession:
             except Exception:
                 pass
             raise
-        except ProviderUnavailableError as e:
-            if not self._spec_released:
-                self._set_state(RealtimeState.PROVIDER_UNAVAILABLE)
+        except Exception as exc:
+            # Unreleased speculation is invisible. A released turn must end
+            # with either content or a recoverable error for the active UI.
+            print(f"[SPEC] generation failed: {type(exc).__name__}")
+            if self._spec_released and self._current_request_id == request_id:
+                self._spec_released = False
+                self._spec_question = None
+                if self._listening_mode:
+                    self._recover_after_failed_generation()
                 await self.send(EventType.SESSION_ERROR, {
-                    "code": "provider_unavailable",
-                    "message": str(e),
-                    "recoverable": True,
+                    "code": "answer_generation_failed", "request_id": request_id,
+                    "message": "Answer interrupted. Please retry.", "recoverable": True,
                 })
-                self._set_state(RealtimeState.LISTENING)
-        except AIProviderError as e:
-            if not self._spec_released:
-                await self.send(EventType.SESSION_ERROR, {
-                    "code": "answer_generation_failed",
-                    "message": str(e),
-                    "recoverable": True,
-                })
-                self._set_state(RealtimeState.LISTENING)
-        except Exception as e:
-            print(f"[Session {self.session.id}] Speculative error: {e}\n{traceback.format_exc()}")
-            if not self._spec_released:
-                try:
-                    await self.send(EventType.SESSION_ERROR, {
-                        "code": "answer_generation_failed",
-                        "message": str(e),
-                        "recoverable": True,
-                    })
-                except Exception:
-                    pass
-                self._set_state(RealtimeState.LISTENING)
         finally:
             if drain and not drain.done():
                 drain.cancel()

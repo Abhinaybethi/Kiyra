@@ -493,6 +493,25 @@ class ModelServerLauncher:
         except (urllib.error.URLError, OSError, ValueError):
             return False
 
+    def probe_generation(self, timeout: float = 12.0) -> tuple[bool, str]:
+        """Warm the actual completion endpoint once, never sending user data."""
+        started = time.monotonic()
+        request = urllib.request.Request(
+            f"http://{self.host}:{self.port}/v1/chat/completions",
+            headers={"Content-Type": "application/json"},
+            data=json.dumps({"model": "bonsai-8b", "stream": False,
+                             "messages": [{"role": "user", "content": "Reply OK"}],
+                             "max_tokens": 8, "temperature": 0}).encode())
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                result = json.loads(response.read())
+            content = result["choices"][0]["message"]["content"]
+            if not isinstance(content, str) or not content.strip():
+                return False, "model produced an empty response"
+        except (OSError, ValueError, IndexError, KeyError, TypeError) as exc:
+            return False, f"model inference check failed ({type(exc).__name__})"
+        return True, f"inference OK in {(time.monotonic() - started) * 1000:.0f} ms"
+
     def port_in_use(self, timeout: float = 0.5) -> bool:
         """Something owns the port but /v1/models never answers."""
         import socket

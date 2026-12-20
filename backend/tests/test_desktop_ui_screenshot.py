@@ -140,7 +140,7 @@ def test_screenshot_button_sits_next_to_ask_manually(overlay):
     # no second toolbar: manual tab and screenshot share ONE row
     left = int(app.tab_manual.winfo_x())
     shot_x = int(app.btn_screenshot.winfo_x())
-    assert shot_x > left
+    assert app.btn_screenshot.winfo_ismapped() and shot_x >= left
 
 
 def test_screenshot_flow_submits_question_via_shared_pipeline(overlay, monkeypatch):
@@ -150,8 +150,12 @@ def test_screenshot_flow_submits_question_via_shared_pipeline(overlay, monkeypat
     app = overlay
     calls: list[tuple] = []
     monkeypatch.setattr(
-        so.ScreenshotCapture, "capture",
-        lambda self: sc.ScreenshotInput(image_bytes=PNG_BYTES, mime="image/png"),
+        app.RegionSelector, "start",
+        lambda self: self.on_complete((5, 6, 205, 106)),
+    )
+    monkeypatch.setattr(
+        so.ScreenshotCapture, "capture_region",
+        lambda self, bbox: sc.ScreenshotInput(image_bytes=PNG_BYTES, mime="image/png"),
     )
     monkeypatch.setattr(
         app, "_ocr_request",
@@ -195,8 +199,12 @@ def test_screenshot_non_code_question_has_no_format_note(overlay, monkeypatch):
     app = overlay
     calls: list[tuple] = []
     monkeypatch.setattr(
-        so.ScreenshotCapture, "capture",
-        lambda self: sc.ScreenshotInput(image_bytes=PNG_BYTES, mime="image/png"),
+        app.RegionSelector, "start",
+        lambda self: self.on_complete((5, 6, 205, 106)),
+    )
+    monkeypatch.setattr(
+        so.ScreenshotCapture, "capture_region",
+        lambda self, bbox: sc.ScreenshotInput(image_bytes=PNG_BYTES, mime="image/png"),
     )
     monkeypatch.setattr(
         app, "_ocr_request",
@@ -225,8 +233,12 @@ def test_screenshot_error_restores_overlay_and_button(overlay, monkeypatch):
     app = overlay
     sent: list = []
     monkeypatch.setattr(
-        so.ScreenshotCapture, "capture",
-        lambda self: sc.ScreenshotInput(image_bytes=PNG_BYTES, mime="image/png"),
+        app.RegionSelector, "start",
+        lambda self: self.on_complete((5, 6, 205, 106)),
+    )
+    monkeypatch.setattr(
+        so.ScreenshotCapture, "capture_region",
+        lambda self, bbox: sc.ScreenshotInput(image_bytes=PNG_BYTES, mime="image/png"),
     )
 
     def boom(shot):
@@ -256,3 +268,18 @@ def test_second_screenshot_click_ignored_while_busy(overlay):
     assert app._screenshot_busy is True
     app._screenshot_busy = False
     app.btn_screenshot.config(state=tk.NORMAL, text="📸 Screenshot")
+
+def test_arrow_and_answer_zoom(overlay):
+    app = overlay
+    app._render_answer({"answer": "Node.js\nDefinition: Runtime.\nDetails: Uses V8."})
+    _pump(app.root)
+    for widget in (app.txt_live, app.entry_manual, app.btn_screenshot, app.btn_send,
+                   app._stable_answer_txt):
+        assert str(widget.cget("cursor")) == "arrow"
+    size = app._answer_size
+    original = app.entry_manual.cget("font")
+    app._zoom_answer(1)
+    assert app._answer_size == size + 1
+    assert app.entry_manual.cget("font") == original
+    app._zoom_answer(0)
+    assert app._answer_size == size

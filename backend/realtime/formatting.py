@@ -128,6 +128,10 @@ def definition_topics(question: str) -> list[str]:
         return []
     names = {"nodejs": "Node.js", "node.js": "Node.js", "expressjs": "Express.js",
              "express.js": "Express.js"}
+    names.update({"node js": "Node.js", "express js": "Express.js", "nigex": "Nginx",
+                  "nginx": "Nginx", "pm 2": "PM2", "pm2": "PM2", "ec 2": "EC2",
+                  "s 3": "S3", "ec2": "EC2", "s3": "S3", "rds": "RDS",
+                  "jwt": "JWT", "j w t": "JWT"})
     names.update({"currying": "Currying", "throttling": "Throttling",
                   "throtlling": "Throttling", "throtling": "Throttling",
                   "throttlling": "Throttling", "debouncing": "Debouncing"})
@@ -206,3 +210,23 @@ def live_answer(text: str, question: str, qtype: str, requires_code: bool) -> st
     if len(parts) == 1:
         return "Answer\n" + parts[0]
     return f"{first}\n{parts[0]}\n\n{rest}\n{parts[1]}"
+
+
+def answer_issues(answer: str, question: str, qtype: str) -> list[str]:
+    """Cheap structural checks only. Never invent missing facts or rerun inference."""
+    issues = []
+    if qtype == "conceptual":
+        missing = [topic for topic in definition_topics(question)
+                   if not re.search(r"(?<!\w)" + re.escape(topic).replace(r"\.", r"\.?")
+                                    + r"(?!\w)", answer, re.I)]
+        if missing:
+            issues.append("Missing topic: " + ", ".join(missing))
+    if qtype == "coding":
+        if not _FENCE.search(answer):
+            issues.append("Missing code block")
+        for cost in ("time", "space"):
+            if not re.search(r"\b" + cost + r"\b", answer, re.I):
+                issues.append("Missing " + cost + " complexity")
+    if answer.count("```") % 2 or answer.count("~~~") % 2:
+        issues.append("Unfinished code block")
+    return issues

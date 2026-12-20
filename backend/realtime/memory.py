@@ -153,6 +153,9 @@ class ContextResolver:
         norm = normalize(question)
         if not norm:
             return False
+        if norm in {"why", "how", "give an example", "give me an example",
+                    "explain again", "explain further", "what else", "go on"}:
+            return True
         words = norm.split()
         if words and words[0] in _LEAD_PRONOUNS:
             return True
@@ -174,6 +177,17 @@ class ContextResolver:
         original = (question or "").strip()
         has_state = bool(self.memory.turns or self.memory.active_topic)
         followup = self.is_followup(original, has_state)
+        ordinal = re.search(r"\b(?:the )?(first|second|third|last) (?:one|topic|technique|option|term)\b",
+                            original, re.I)
+        if ordinal and self.memory.turns:
+            from .formatting import definition_topics
+            names = definition_topics(self.memory.turns[-1].question)
+            index = {"first": 0, "second": 1, "third": 2, "last": -1}[ordinal[1].lower()]
+            if names and index < len(names):
+                name = names[index]
+                return Resolution(original_question=original, followup=True,
+                                  resolved_question=original[:ordinal.start()] + name + original[ordinal.end():],
+                                  referenced_entities=[name], referent=name, topic=name)
         referenced = self.referenced_entities(original)
         # Explicit tech mentions in the question are first-class entities
         # (faster-whisper, node.js, …) even without a profile row.
@@ -480,7 +494,7 @@ def _length_rule() -> str:
     from realtime.prompts import spoken_length
 
     target = spoken_length((settings.answer_mode or "detailed").lower())
-    return (f"For prose aim for {target}. Give one direct sentence, then a "
+    return (f"For complex prose aim for {target}. Keep simple answers short. Give one direct sentence, then a "
             "blank line and supporting details. For code follow the system prompt.")
 
 
@@ -575,9 +589,11 @@ class ContextBuilder:
             # PROJECT CODE MODE directive, so no separate injection is needed.
             if project_evidence and project_evidence.strip():
                 ordered.append(("PROJECT EVIDENCE", project_evidence.strip()))
-            ordered.append(
-                ("RECENT CONVERSATION",
-                 sections.get("RECENT CONVERSATION", "(none)")))
+            recent = sections.get("RECENT CONVERSATION", "(none)")
+            if not resolution.followup:
+                recent = "\n".join(line for line in recent.splitlines()
+                                   if not line.startswith("  A (earlier"))
+            ordered.append(("RECENT CONVERSATION", recent))
             # CURRENT QUESTION goes LAST (just before the requirements): a small
             # local model is strongly recency-biased, so with the question up
             # top and RECENT CONVERSATION at the bottom it copied the *previous*
@@ -602,7 +618,14 @@ class ContextBuilder:
                                     "Do not echo instructions or infer personal experience."))
                     return "\n\n".join(f"{label}:\n{body}" for label, body in ordered)
             ordered.append(("CURRENT QUESTION", current_block or "(none)"))
-            ordered.append(("ANSWER REQUIREMENTS", _answer_requirements(analysis)))
+            requirements = _answer_requirements(analysis)
+            if resolution.followup:
+                requirements += "\nAnswer only the new point using the prior turn."
+            if getattr(analysis, "project_related", False):
+                requirements += ("\nUse only evidence from the requested project. "
+                                 "Explain project purpose, verified contribution, implementation and outcome where relevant. Separate repository behavior from personal contributions. "
+                                 "Never infer authorship from code alone.")
+            ordered.append(("ANSWER REQUIREMENTS", requirements))
             # Strict coding mode: appended ONLY when requires_code is True, so
             # behavioral/project/technical questions keep the humanized format
             # and the prompt is never overloaded with coding instructions.
