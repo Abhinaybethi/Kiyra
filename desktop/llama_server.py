@@ -30,8 +30,10 @@ import urllib.request
 # ─────────────────────────────────────────────────────────────────────────────
 # Defaults (all overridable via environment for a different machine)
 # ─────────────────────────────────────────────────────────────────────────────
-TEMP = os.path.join(os.environ.get("TEMP", os.path.expandvars(r"%TEMP%")),
-                    "opencode")
+TEMP = os.path.join(
+    os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+    "Kiyra", "cache")
+os.makedirs(TEMP, exist_ok=True)
 
 DEFAULT_MODEL = os.environ.get(
     "KIYRA_LLAMA_MODEL", r"C:\AI\models\Bonsai-8B-Q1_0.gguf")
@@ -43,15 +45,15 @@ DEFAULT_HOST = os.environ.get("KIYRA_LLAMA_HOST", "127.0.0.1")
 # is the b11227 win-cuda-12.4 release with cudart dropped beside it.
 _DEFAULT_CPU_DIR = os.environ.get(
     "KIYRA_LLAMA_CPU_DIR",
-    os.path.join(TEMP, "llama-bin-win-x64"))
+    r"C:\Users\abhin\AppData\Local\Microsoft\WinGet\Packages\ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe")
 _DEFAULT_GPU_DIR = os.environ.get(
     "KIYRA_LLAMA_GPU_DIR",
-    os.path.join(TEMP, "llama-bin-win-cuda-x64"))
+    r"C:\Users\abhin\AppData\Local\Microsoft\WinGet\Packages\ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe")
 
 CPU_BIN = os.environ.get(
-    "KIYRA_LLAMA_CPU_BIN", os.path.join(_DEFAULT_CPU_DIR, "llama-server.exe"))
+    "KIYRA_LLAMA_CPU_BIN", r"C:\Users\abhin\AppData\Local\Microsoft\WinGet\Packages\ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe\llama-server.exe")
 GPU_BIN = os.environ.get(
-    "KIYRA_LLAMA_GPU_BIN", os.path.join(_DEFAULT_GPU_DIR, "llama-server.exe"))
+    "KIYRA_LLAMA_GPU_BIN", r"C:\Users\abhin\AppData\Local\Microsoft\WinGet\Packages\ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe\llama-server.exe")
 
 LLAMA_LOG = os.environ.get(
     "KIYRA_LLAMA_LOG", os.path.join(TEMP, "llama-server.log"))

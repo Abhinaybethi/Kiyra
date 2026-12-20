@@ -25,6 +25,10 @@ import sys
 import queue
 import urllib.request
 import tkinter as tk
+if __package__:
+    from .window_privacy import protect_window
+else:
+    from window_privacy import protect_window
 from tkinter import ttk, messagebox
 from typing import Optional
 import ctypes
@@ -653,42 +657,33 @@ class StealthOverlayApp:
             print(f"[Stealth] Could not apply shell styles: {e}")
             return None
 
-    def _apply_stealth_affinity(self):
+    def _apply_stealth_affinity(self, window=None):
         """Hide window from screenshots on Windows.
 
-        SetWindowDisplayAffinity must target a REAL top-level window handle
-        and we verify it actually stuck via GetWindowDisplayAffinity; if not,
-        we retry every candidate handle (Tk client, its parent frame). Some
-        capture APIs bypass it, but this covers OBS / Teams / Meet / ShareX.
+        Each Tk top-level needs its own verified setting after mapping.
         """
         try:
             if sys.platform != "win32":
                 return
             WDA_EXCLUDEFROMCAPTURE = 17
-            WDA_NONE = 0
+            from ctypes import wintypes
             user32 = ctypes.windll.user32
-            clients = [
-                self.root.winfo_id(),
-                user32.GetParent(self.root.winfo_id()),
-                user32.GetAncestor(self.root.winfo_id(), 2),  # GA_ROOT
-            ]
-            applied = False
-            for hwnd in dict.fromkeys(h for h in clients if h):
-                ok = user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
-                if not ok:
-                    continue
-                cur = ctypes.c_uint32(0)
-                user32.GetWindowDisplayAffinity(hwnd, ctypes.byref(cur))
-                if cur.value == WDA_EXCLUDEFROMCAPTURE:
-                    if not self._affinity_reported:
-                        print(f"[Stealth] Capture exclusion ACTIVE on hwnd={hwnd:#x}")
-                        self._affinity_reported = True
-                    applied = True
-                    ctypes.windll.user32.InvalidateRect(hwnd, None, True)
-                    break
-            if not applied:
-                print("[Stealth] WARNING: screen-capture exclusion could not be verified.",
-                      "The overlay may be visible in screenshots.")
+            target = self.root if window is None else window
+            label = "overlay" if target is self.root else "bubble"
+            hwnd = toplevel_hwnd(target.winfo_id())
+            current = wintypes.DWORD()
+            if (hwnd and user32.SetWindowDisplayAffinity(
+                    wintypes.HWND(hwnd), WDA_EXCLUDEFROMCAPTURE)
+                    and user32.GetWindowDisplayAffinity(
+                        wintypes.HWND(hwnd), ctypes.byref(current))
+                    and current.value == WDA_EXCLUDEFROMCAPTURE):
+                if label == "bubble" or not self._affinity_reported:
+                    print(f"[Stealth] Capture exclusion ACTIVE on hwnd={hwnd:#x} ({label})")
+                if label == "overlay":
+                    self._affinity_reported = True
+                user32.InvalidateRect(wintypes.HWND(hwnd), None, True)
+                return
+            print(f"[Stealth] WARNING: {label} may be visible in screenshots.")
         except Exception as e:
             print(f"[Stealth] Could not set affinity: {e}")
 
@@ -1179,6 +1174,7 @@ class StealthOverlayApp:
             self.virtual_screen = (x, y, w, h)
 
             self.win = tk.Toplevel(self.root)
+            self.win.withdraw()
             self.win.overrideredirect(True)          # no title bar / borders
             self.win.attributes("-topmost", True)
             self.win.attributes("-alpha", 0.25)      # see the screen beneath
@@ -1193,18 +1189,15 @@ class StealthOverlayApp:
             )
             self.canvas.pack(fill=tk.BOTH, expand=True)
 
-            # Instruction banner
-            self.instr = tk.Label(
-                self.win,
-                text="Click and drag to select the question area  •  Esc to cancel",
-                bg="black", fg="#ff6b6b", font=("Segoe UI", 15, "bold"),
-            )
-            self.instr.place(relx=0.5, rely=0.06, anchor="center")
+            # Instruction banner removed in production build;
 
             self.canvas.bind("<Button-1>", self._on_press)
             self.canvas.bind("<B1-Motion>", self._on_drag)
             self.canvas.bind("<ButtonRelease-1>", self._on_release)
             self.win.bind("<Escape>", lambda e: self.cancel())
+            self.win.bind("<Button-3>", lambda e: self.cancel())
+            protect_window(self.win, "selector", self.cancel)
+            self.win.deiconify()
 
         def _on_press(self, event):
             self.start_x = self.canvas.canvasx(event.x)
@@ -1315,7 +1308,10 @@ class StealthOverlayApp:
             hide_done.wait(timeout=2.0)
             time.sleep(0.03)
 
-            use_region = os.environ.get("KIYRA_SCREENSHOT_REGION", "0") == "1"
+            # Manual region selection is always required in production.
+            # The environment variable override has been removed;
+            # the RegionSelector is shown unconditionally.
+            use_region = True
 
             if use_region:
                 # ── Manual region selection on the Tk thread ──────────────────
@@ -2234,10 +2230,8 @@ class StealthOverlayApp:
     def _ui_listening_started(self, payload: dict):
         self._listening_active = bool(payload.get("listening", True))
         self._server_state = payload.get("state") or "LISTENING"
-        # Auto re-arm (§5) and a fresh START both reset only the live
-        # transcript — the answer, history and memory stay on screen.
-        self._live_transcript = ""
-        self._live_partial = ""
+        # Auto re-arm preserves live transcript; only clear_inputs() resets it
+        # The live transcript and partial are preserved until explicitly cleared
         self._turn_submitted = False
         self._set_send_enabled(False)
         self._start_timer()
@@ -2799,6 +2793,8 @@ class StealthOverlayApp:
             btn.bind("<Button-1>", self._mini_drag_start)
             btn.bind("<B1-Motion>", self._mini_drag_move)
             btn.bind("<ButtonRelease-1>", self._mini_drag_end)
+            mini.bind("<Map>", lambda event: self._apply_stealth_affinity(mini)
+                      if event.widget is mini else None, add="+")
             self._mini_win = mini
             self._mini_btn = btn
             self.root.after(20, self._finalize_mini)
@@ -2830,6 +2826,12 @@ class StealthOverlayApp:
         except Exception:
             pass
 
+        finally:
+            # Recheck after applying the native window region.
+            mini = self._mini_win
+            if mini is not None and mini.winfo_exists():
+                self._apply_stealth_affinity(mini)
+
     def _restore_mini(self, _e=None):
         try:
             if self._mini_win is not None and self._mini_win.winfo_exists():
@@ -2843,6 +2845,7 @@ class StealthOverlayApp:
             if self._mini_pos is not None:
                 self.root.geometry(f"+{self._mini_pos[0]}+{self._mini_pos[1]}")
             self._apply_stealth_window_styles(reason="mini-restore")
+            self._apply_stealth_affinity()
         except Exception as e:
             print(f"[UI] mini restore failed: {e}")
 
