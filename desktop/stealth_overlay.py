@@ -407,10 +407,10 @@ class StealthOverlayApp:
         self._stable_answer_frame = None
         self._stable_answer_txt = None
         # Batched geometry: text inserts are immediate; height re-fit /
-        # scrollregion / auto-scroll run once per idle pass, never per token.
+        # scrollregion updates run once per idle pass, never per token.
         self._answer_reflow_pending = False
-        # Bottom-tracking: auto-scroll only while the user sits at the bottom.
-        self._answer_scroll_pinned = True
+        self._wheel_remaining = 0
+        self._wheel_job = None
         # UI-side latency metrics (monotonic).
         self._perf_started = None            # answer_generation_started
         self._perf_first_chunk_recv = None   # ws recv time of first chunk
@@ -908,7 +908,7 @@ class StealthOverlayApp:
         # ─── Body panel: answer · features (no "Practice session" header) ──────
         panel = tk.Frame(overlay, bg=self.panel_bg, highlightthickness=1,
                          highlightbackground=self.border_color)
-        panel.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        panel.pack(fill=tk.BOTH, expand=True, padx=10, pady=(1, 6))
         self._panel = panel
 
         # ─── Listening-mode slot (state/topic/history/memory) ─────────────────
@@ -923,15 +923,16 @@ class StealthOverlayApp:
         self.lbl_inference = tk.Label(panel, text="", bg=self.panel_bg,
                                       fg=self.text_secondary, font=(self.font_family, _fs(8)),
                                       anchor="e")
-        self.lbl_inference.pack(fill=tk.X, padx=14)
+
 
         ans_container = tk.Frame(panel, bg=self.card_bg, highlightthickness=1,
                                  highlightbackground=self.border_color)
-        ans_container.pack(fill=tk.BOTH, expand=True, padx=14, pady=(4, 8))
+        self._answer_container = ans_container
+        ans_container.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 4))
         sec_scroll = tk.Scrollbar(ans_container)
         sec_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.ans_canvas = tk.Canvas(ans_container, bg=self.card_bg,
-                                    highlightthickness=0, yscrollcommand=sec_scroll.set)
+                                    highlightthickness=0, yscrollincrement=1, yscrollcommand=sec_scroll.set)
         self.ans_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sec_scroll.config(command=self._answer_scrollbar)
 
@@ -1455,13 +1456,13 @@ class StealthOverlayApp:
                     self.btn_screenshot.config(state=tk.NORMAL, text="📸 Screenshot")
                 except Exception:
                     pass
-            self.lbl_inference.config(text=f"⚠ Screenshot failed: {message[:48]}")
+            self._answer_notice(f"⚠ Screenshot failed: {message[:48]}")
             try:
                 if getattr(self, "_inf_clear_task", None):
                     self.root.after_cancel(self._inf_clear_task)
             except Exception:
                 pass
-            self._inf_clear_task = self.root.after(8000, lambda: self.lbl_inference.config(text=""))
+            self._inf_clear_task = self.root.after(8000, lambda: self._answer_notice(""))
         self._safe_after(cb)
 
     # ─────────────────────────────────────────────────────────────────────────
@@ -1527,7 +1528,7 @@ class StealthOverlayApp:
         # A pass is final only when every section Text already sits at the
         # forced width (child configures flush a cycle after the canvas
         # change) and no height changed — then wrapped-line counts are real.
-        settled = want <= 1  # before the first canvas Configure there is no target
+        settled = True
         changed = False
         for frame in list(self._answer_widgets):
             try:
@@ -1540,11 +1541,6 @@ class StealthOverlayApp:
                     if want > 1 and abs(child.winfo_width() - want) > 4:
                         settled = False  # measured below would be stale
                     changed = self._resize_section_text(child) or changed
-        if self._assistant_state == "generating" and self._answer_scroll_pinned:
-            try:
-                self.ans_canvas.yview_moveto(1.0)
-            except Exception:
-                pass
         if (changed or not settled) and _depth < 5:
             try:
                 self.root.after(1, lambda: self._post_render_reflow(_depth + 1))
@@ -1594,15 +1590,23 @@ class StealthOverlayApp:
         self._schedule_answer_reflow()
         return "break"
 
+    def _answer_notice(self, message):
+        self.lbl_inference.config(text=message)
+        if message:
+            self.lbl_inference.pack(before=self._answer_container, fill=tk.X, padx=10)
+        else:
+            self.lbl_inference.pack_forget()
+
     def _render_section(self, title: str, body_txt: str, icon: str = "", accent=None,
                         code: bool = False, numbered: bool = False):
         """Render one titled answer section with optional code/numbered styling."""
         frame = tk.Frame(self.answer_inner, bg=self.card_bg)
         frame.pack(fill=tk.X, pady=(0, 6))
-        head = tk.Frame(frame, bg=self.card_bg)
-        head.pack(fill=tk.X, padx=10, pady=(8, 2))
-        tk.Label(head, text=f"{icon} {title}".strip(), bg=self.card_bg,
-                 fg=accent or self.text_primary, font=(self.font_family, self._answer_size + 1, "bold")).pack(anchor="w")
+        if title != "Answer":
+            head = tk.Frame(frame, bg=self.card_bg)
+            head.pack(fill=tk.X, padx=10, pady=(8, 2))
+            tk.Label(head, text=f"{icon} {title}".strip(), bg=self.card_bg,
+                     fg=accent or self.text_primary, font=(self.font_family, self._answer_size + 1, "bold")).pack(anchor="w")
         txt = tk.Text(
             frame, height=max(2, body_txt.count("\n") + 2),
             bg=self.code_bg if code else self.card_bg,
@@ -1645,11 +1649,11 @@ class StealthOverlayApp:
         if "\x60\x60\x60" in body or "~~~" in body:
             return
         txt.tag_configure("topic", foreground=self.accent_color,
-                          font=(self.font_family, self._answer_size + 1, "bold"))
+                          font=(self.font_family, self._answer_size, "bold"))
         txt.tag_configure("topic_label", foreground=self.accent_color)
         for heading in re.finditer(
                 r"(?im)^(Definition|Working Mechanism|Overview|Key Differences|Explanation|"
-                r"Answer|Details|Approach|Time Complexity|Space Complexity|Edge Cases|"
+                r"Details|Approach|Time Complexity|Space Complexity|Edge Cases|"
                 r"Situation|Task|Action|Result|Root Cause|Implementation)(?=$|:)", body):
             txt.tag_add("topic", f"1.0+{heading.start()}c", f"1.0+{heading.end()}c")
         for match in re.finditer(r"(?m)^(?:([^\n]{1,48})\n)?(Definition:)|^(Details:)", body):
@@ -1658,13 +1662,38 @@ class StealthOverlayApp:
             label = 2 if match[2] else 3
             txt.tag_add("topic_label", f"1.0+{match.start(label)}c", f"1.0+{match.end(label)}c")
 
+    @staticmethod
+    def _reading_text(text):
+        # Drop only leading boilerplate, never words inside prose or code.
+        return re.sub(r"(?i)\A(?:\s*(?:◆\s*)?(?:answer|say it|say it like this)"
+                      r"(?:[ \t]*:[ \t]*|[ \t]*(?:\n|$)))+", "", text).lstrip("\r\n")
+
+    @staticmethod
+    def _update_reading_text(txt, value):
+        # Keep existing lines, selection and tags when appending or correcting a tail.
+        old = txt.get("1.0", "end-1c")
+        if old == value:
+            return
+        keep = len(old)
+        if not value.startswith(old):
+            keep = next((i for i, pair in enumerate(zip(old, value))
+                         if pair[0] != pair[1]), min(len(old), len(value)))
+        txt.config(state=tk.NORMAL)
+        try:
+            if keep < len(old):
+                start = f"1.0+{keep}c" if keep else "1.0"
+                txt.delete(start, "end-1c")
+            txt.insert("end-1c", value[keep:])
+        finally:
+            txt.config(state=tk.DISABLED)
+
     def _render_answer(self, payload: dict, streaming: bool = False):
         """Finalize the answer area.
 
         The Answer Text used during streaming is updated IN PLACE with the
         final text (never destroyed); only the extra sections
         (Approach/Code/Key Points/Why/Follow-ups) are built once here."""
-        answer = payload.get("answer", "")
+        answer = self._reading_text(payload.get("answer") or "")
         if not getattr(self, "_rendering_history", False):
             self._live_answer_payload = dict(payload)
         key_points = payload.get("key_points") or []
@@ -1698,14 +1727,12 @@ class StealthOverlayApp:
             except Exception:
                 alive = False
         if alive:
-            txt.config(state=tk.NORMAL)
-            txt.delete("1.0", "end")
-            txt.insert("1.0", answer or (self._stream_buffer or "Generating…"))
-            txt.config(state=tk.DISABLED)
+            self._update_reading_text(txt, answer)
             self._resize_section_text(txt)
         else:
-            self._render_section("Answer", answer or (self._stream_buffer or "Generating…"),
-                                 icon="◆", accent=self.accent_color)
+            self._render_section("Answer", answer)
+        if getattr(self, "_rendering_history", False) or self._answer_replace_pending:
+            self.ans_canvas.yview_moveto(0)
         if star.get("Approach") or star.get("approach"):
             approach = star.get("Approach") or star.get("approach") or {}
             items = approach.get("steps") or approach.get("points") or []
@@ -2348,7 +2375,7 @@ class StealthOverlayApp:
                 self._cancel_answer_auto_hide()
                 self._set_send_enabled(bool(self._live_transcript.strip()))
                 self._paint_dot(False)
-                self.lbl_inference.config(text="Answer failed. Check the model or connection and retry.")
+                self._answer_notice("Answer failed. Check the model or connection and retry.")
                 if self._stable_answer_txt is None or self._stable_answer_txt.get(
                         "1.0", "end-1c").strip() in ("", "Generating…"):
                     self._render_answer({"answer": "No answer received. Please retry."})
@@ -2633,55 +2660,46 @@ class StealthOverlayApp:
         except Exception:
             pass
 
-    def _answer_scrollbar(self, *args):
-        """Scrollbar command — scrolls the canvas and keeps the pin honest.
+    def _stop_wheel(self):
+        if self._wheel_job is not None:
+            self.root.after_cancel(self._wheel_job)
+            self._wheel_job = None
+        self._wheel_remaining = 0
 
-        Dragging the scrollbar is a manual scroll too, so it must clear the
-        auto-scroll pin exactly like the mouse wheel does.
-        """
-        try:
-            self.ans_canvas.yview(*args)
-        except Exception:
-            pass
-        self._update_answer_scroll_pin()
+    def _answer_scrollbar(self, *args):
+        self._stop_wheel()
+        self.ans_canvas.yview(*args)
 
     def _scroll_answer(self, delta):
-        try:
-            if self.ans_canvas.winfo_exists():
-                self.ans_canvas.yview_scroll(delta, "units")
-        except Exception:
-            pass
-        self._update_answer_scroll_pin()
+        self._stop_wheel()
+        self.ans_canvas.yview_scroll(delta * max(12, self._answer_size + 5), "units")
 
-    def _update_answer_scroll_pin(self):
-        """Remember whether the answer view is parked at the bottom.
-
-        The pin decides whether a still-streaming answer keeps scrolling
-        itself. A manual scroll up must clear it, so the candidate can read
-        back through the answer while the rest of it is still arriving; a
-        scroll back to the bottom re-pins it.
-        """
-        try:
-            if not self.ans_canvas.winfo_exists():
-                return
-            self._answer_scroll_pinned = self.ans_canvas.yview()[1] >= 0.999
-        except Exception:
-            pass
+    def _wheel_tick(self):
+        self._wheel_job = None
+        remaining = self._wheel_remaining
+        if not remaining or not self.ans_canvas.winfo_exists():
+            return
+        step = math.ceil(abs(remaining) / 3) * (1 if remaining > 0 else -1)
+        before = self.ans_canvas.yview()
+        self.ans_canvas.yview_scroll(step, "units")
+        self._wheel_remaining -= step
+        if self.ans_canvas.yview() == before:
+            self._wheel_remaining = 0
+        elif self._wheel_remaining:
+            self._wheel_job = self.root.after(12, self._wheel_tick)
 
     def _on_answer_wheel(self, event):
-        """Scroll the answer panel with the mouse wheel.
-
-        The answer is drawn inside a Canvas, and the Text widgets inside it
-        carry Tk's own ``<MouseWheel>`` class binding — that scrolls the
-        Text's (empty) scrollregion and does nothing at all. Binding the
-        wheel on every widget inside the panel routes the event to the
-        canvas instead, so the wheel scrolls the whole answer.
-
-        Returns "break" so Tk's native handling never runs afterwards.
-        """
         units = _wheel_units(event)
         if units:
-            self._scroll_answer(units * _WHEEL_SCROLL_STEP)
+            distance = max(12, self._answer_size + 5) * _WHEEL_SCROLL_STEP
+            delta = getattr(event, "delta", 0)
+            px = round(-distance * delta / 120) if delta else units * distance
+            if self._wheel_remaining * units < 0:
+                self._stop_wheel()
+            limit = max(distance, self.ans_canvas.winfo_height())
+            self._wheel_remaining = max(-limit, min(limit, self._wheel_remaining + (px or units)))
+            if self._wheel_job is None:
+                self._wheel_tick()
         return "break"
 
     def _bind_answer_wheel(self, widget):
@@ -3035,7 +3053,7 @@ class StealthOverlayApp:
                 # previous answer must die NOW — it must never clear a
                 # mid-stream answer.
                 self._cancel_answer_auto_hide()
-                self.lbl_inference.config(text="")
+                self._answer_notice("")
                 print("[UI] Answer generation started")
                 self._assistant_state = "generating"
                 self._stream_buffer = ""
@@ -3043,32 +3061,24 @@ class StealthOverlayApp:
                 self._viewing_history = False
                 self._begin_generation()
             elif append and delta:
-                first = not self._stream_buffer
-                # Bottom state is measured BEFORE the insert: after the text
-                # grows the same offset no longer reads as "at bottom".
-                try:
-                    self._answer_scroll_pinned = self.ans_canvas.yview()[1] >= 0.999
-                except Exception:
-                    self._answer_scroll_pinned = True
                 self._stream_buffer += delta
+                # Commit complete words only. A partial word can wrap to the next
+                # line as it grows, moving text the reader has already seen.
+                if not any(ch.isspace() for ch in delta):
+                    return
+                end = next(i for i in range(len(self._stream_buffer), 0, -1)
+                           if self._stream_buffer[i - 1].isspace())
+                complete = self._stream_buffer[:end]
+                visible = self._reading_text(complete)
                 txt = self._stable_answer_txt
-                if txt is not None:
-                    try:
-                        if txt.winfo_exists():
-                            if first:
-                                # First non-empty chunk of the new answer:
-                                # swap out the previous answer IN PLACE (no
-                                # container rebuild, no blank panel).
-                                txt.config(state=tk.NORMAL)
-                                txt.delete("1.0", "end")
-                                self._answer_replace_pending = False
-                                self._perf_first_chunk_rendered = time.monotonic()
-                                print("[UI] First chunk rendered")
-                            txt.insert("end", delta)
-                    except Exception:
-                        pass
-                self._schedule_answer_reflow()
-                print(f"[UI] Answer chunk received chars={len(self._stream_buffer)}")
+                if visible.strip() and txt is not None and txt.winfo_exists():
+                    if self._perf_first_chunk_rendered is None:
+                        self._stop_wheel()
+                        self.ans_canvas.yview_moveto(0)
+                        self._answer_replace_pending = False
+                        self._perf_first_chunk_rendered = time.monotonic()
+                    self._update_reading_text(txt, visible)
+                    self._schedule_answer_reflow()
             self._paint_dot(True)
 
         self._safe_after(cb)
@@ -3086,6 +3096,7 @@ class StealthOverlayApp:
         non-empty chunk of the new answer arrives, so the user never sees a
         blank panel while the model is thinking."""
         self._cancel_answer_auto_hide()
+        self._stop_wheel()
         for frame in list(self._answer_widgets):
             if frame is self._stable_answer_frame:
                 continue
@@ -3112,7 +3123,6 @@ class StealthOverlayApp:
             try:
                 if txt.get("1.0", "end-1c").strip():
                     self._answer_replace_pending = True
-                    self._answer_scroll_pinned = True
                     return
             except Exception:
                 pass
@@ -3123,14 +3133,13 @@ class StealthOverlayApp:
             txt.insert("1.0", "Generating…")
         else:
             # Stable container gone (cancel/auto-hide/teardown): create once.
-            self._render_section("Answer", "Generating…", icon="◆",
-                                 accent=self.accent_color)
-        self._answer_scroll_pinned = True
+            self._render_section("Answer", "Generating…")
+        self._answer_replace_pending = True
         self._schedule_answer_reflow()
 
     def _schedule_answer_reflow(self):
         """Batch geometry work: text inserts are immediate; height re-fit,
-        scrollregion and auto-scroll run ONCE per idle pass (a pending pass
+        scrollregion updates run ONCE per idle pass (a pending pass
         is never duplicated) — tokens cannot create a reflow loop."""
         if self._answer_reflow_pending:
             return
@@ -3143,7 +3152,6 @@ class StealthOverlayApp:
     def _flush_answer_reflow(self):
         """One batched layout pass for the streaming answer (never per token)."""
         self._answer_reflow_pending = False
-        t0 = time.monotonic()
         txt = self._stable_answer_txt
         if txt is not None:
             try:
@@ -3158,15 +3166,6 @@ class StealthOverlayApp:
                 self.ans_canvas.configure(scrollregion=bbox)
         except Exception:
             pass
-        # Auto-scroll: follow the stream only while the user sat at the
-        # bottom before this batch; a manual scroll upward is respected.
-        try:
-            if self._answer_scroll_pinned and self._assistant_state == "generating":
-                self.ans_canvas.yview_moveto(1.0)
-        except Exception:
-            pass
-        ms = (time.monotonic() - t0) * 1000.0
-        print(f"[UI] render flush {ms:.2f}ms")
 
     def _clear_answer_area(self):
         """Full clear (cancel/auto-hide): destroy every section incl. the
@@ -3230,11 +3229,21 @@ class StealthOverlayApp:
         def cb():
             self._assistant_state = "ready"
             self._active_gen_question = None
-            self._stream_buffer = payload["answer"]
+            # The final event may insert generic labels retroactively. Retain
+            # the streamed layout only when the actual words are identical.
+            final = self._reading_text(payload["answer"])
+            streamed = self._reading_text(self._stream_buffer)
+            if self._perf_first_chunk_rendered is not None and streamed and final != streamed:
+                prose = re.sub(r"(?im)^(?:Definition|Working Mechanism|Explanation|Details)[ \t]*\r?\n",
+                               "", final)
+                if prose != final and prose.split() == streamed.split() and "```" not in final and "~~~" not in final:
+                    final = streamed
+            payload_for_display = dict(payload, answer=final)
+            self._stream_buffer = final
             warnings = payload.get("quality_warnings") or []
-            self.lbl_inference.config(text=("Check answer: " + ", ".join(warnings))[:85]
-                                      if warnings else "")
-            self._render_answer(payload)
+            self._answer_notice(("Check answer: " + ", ".join(warnings))[:85]
+                                if warnings else "")
+            self._render_answer(payload_for_display)
             print(f"[UI] Answer generation completed chars={len(self._stream_buffer)}")
             self._cancel_answer_auto_hide()
             self._answer_replace_pending = False
