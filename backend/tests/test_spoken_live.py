@@ -1,10 +1,30 @@
 import unittest
+from types import SimpleNamespace
 
 from realtime.formatting import live_answer, plain_answer
-from realtime.prompts import qtype_for_question, realtime_system
+from realtime.prompts import live_prose_request, qtype_for_question, realtime_system
 
 
 class SpokenLiveTests(unittest.TestCase):
+    def test_nginx_single_definition(self):
+        def request(question, project=False, code=False, followup=False):
+            analysis = SimpleNamespace(intent="technical_concept", requires_code=code,
+                                       project_related=project)
+            resolution = SimpleNamespace(followup=followup, referent=None)
+            return live_prose_request("system", "context", 200, question=question,
+                                       analysis=analysis, resolution=resolution, qtype="conceptual")
+
+        for question in ("what is nigex", "Explain NGINX!", "Define ngnix", "What is engine x?"):
+            system, user, cap = request(question)
+            self.assertEqual(user, "What is Nginx?")
+            self.assertIn("reverse proxy", system)
+            self.assertLessEqual(cap, 96)
+        for flag in ("project", "code", "followup"):
+            self.assertEqual(request("what is nigex", **{flag: True}), ("system", "context", 200))
+        self.assertEqual(request("Define NigexCloud")[1], "Define NigexCloud")
+        from realtime.formatting import definition_topics
+        self.assertEqual(definition_topics("What is nigex and pm2?"), ["Nginx", "PM2"])
+
     def test_routing(self):
         for question, expected in [
             ("What is a database index?", "conceptual"),

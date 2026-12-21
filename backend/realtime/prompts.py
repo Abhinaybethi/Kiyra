@@ -171,6 +171,15 @@ def live_prose_request(system, user, cap, *, question, analysis, resolution, qty
                     "Two short sentences, no code or personal claims.",
                     resolution.resolved_question, min(cap, 96))
         return system, user, cap
+    # The list parser intentionally skips single terms. Normalize only
+    # standalone definition requests, after the context and follow-up guards.
+    if re.fullmatch(r"(?:what is|what's|define|explain)\s+(?:(?:a|an|the)\s+)?"
+                    r"(?:nginx|nigex|ngnix|ngix|engine x)", text, re.I):
+        return ("Define Nginx in two short sentences, at most 40 words. "
+                "Use these facts: Nginx is a web server and reverse proxy. "
+                "It can serve static files or forward requests to an application server. "
+                "Plain prose only, no headings, code or personal claims.",
+                "What is Nginx?", min(cap, 96))
     if (re.fullmatch(r"(?:what is|what's|define|explain) [\w.+#-]+(?: [\w.+#-]+){0,4}", text, re.I)
             and not re.search(r"\b(and|or|how|why|when|vs|versus|with|between)\b", text, re.I)):
         return ("Define the term directly in one short sentence. Then explain how it works "
