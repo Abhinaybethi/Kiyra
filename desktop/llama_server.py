@@ -1,23 +1,10 @@
-"""LlamaCppServerManager — GPU-first llama.cpp llama-server launching.
-
-Phase 4: enable CUDA offload on the RTX 3050 while preserving the
-OpenAI-compatible /v1 API, port 8080, /health and the Bonsai model.
-
-Flow (Part 5 of the Phase-4 spec):
-
-    GPU available AND CUDA build present?
-        try CUDA llama-server (probe on a scratch port)
-        healthy AND the log proves layers offloaded to GPU?
-            promote the GPU config to the real port
-        else record the failure reason and fall back to the CPU config
-
-GPU initialization failures are never hidden: the probe reads the actual
-startup log and reports the reason (mode=CPU carries the evidence).
-
-No external dependencies are introduced — stdlib only.
+"""Bonsai launcher: prefer NVIDIA Vulkan on hybrid Windows laptops.
+Reuse a compatible running server. Try CUDA or CPU if Vulkan is unavailable.
 """
 from __future__ import annotations
 
+import glob
+import shutil
 import json
 import os
 import re
@@ -40,20 +27,27 @@ DEFAULT_MODEL = os.environ.get(
 DEFAULT_PORT = int(os.environ.get("KIYRA_LLAMA_PORT", "8080"))
 DEFAULT_HOST = os.environ.get("KIYRA_LLAMA_HOST", "127.0.0.1")
 
-# CPU-only build (proven in Phase 3) and the CUDA-12.4 build both live under
-# Temp\opencode. The CPU binary is our known-good fallback; the CUDA binary
-# is the b11227 win-cuda-12.4 release with cudart dropped beside it.
-_DEFAULT_CPU_DIR = os.environ.get(
-    "KIYRA_LLAMA_CPU_DIR",
-    r"C:\Users\abhin\AppData\Local\Microsoft\WinGet\Packages\ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe")
-_DEFAULT_GPU_DIR = os.environ.get(
-    "KIYRA_LLAMA_GPU_DIR",
-    r"C:\Users\abhin\AppData\Local\Microsoft\WinGet\Packages\ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe")
+def _installed_server() -> str:
+    """Resolve the user's WinGet install without a hard-coded Windows account."""
+    local = os.getenv("LOCALAPPDATA")
+    if local:
+        packages = os.path.join(local, "Microsoft", "WinGet", "Packages")
+        matches = glob.glob(os.path.join(glob.escape(packages), "ggml.llamacpp_*",
+                                         "**", "llama-server.exe"), recursive=True)
+        if matches:
+            return max(matches, key=os.path.getmtime)
+    return shutil.which("llama-server.exe") or shutil.which("llama-server") or "llama-server.exe"
 
-CPU_BIN = os.environ.get(
-    "KIYRA_LLAMA_CPU_BIN", r"C:\Users\abhin\AppData\Local\Microsoft\WinGet\Packages\ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe\llama-server.exe")
-GPU_BIN = os.environ.get(
-    "KIYRA_LLAMA_GPU_BIN", r"C:\Users\abhin\AppData\Local\Microsoft\WinGet\Packages\ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe\llama-server.exe")
+
+def _configured_binary(kind, default):
+    override = os.getenv(f"KIYRA_LLAMA_{kind}_BIN")
+    directory = os.getenv(f"KIYRA_LLAMA_{kind}_DIR")
+    return override or (os.path.join(directory, "llama-server.exe") if directory else default)
+
+
+_INSTALLED = _installed_server()
+CPU_BIN = _configured_binary("CPU", _INSTALLED)
+GPU_BIN = _configured_binary("GPU", _INSTALLED)
 
 LLAMA_LOG = os.environ.get(
     "KIYRA_LLAMA_LOG", os.path.join(TEMP, "llama-server.log"))
@@ -279,20 +273,46 @@ class LlamaCppServerManager:
     # ────────────────────────────────────────────────────────────────────────
     # Probe then promote / fall back
     # ────────────────────────────────────────────────────────────────────────
+    def _start_vulkan(self, device: str) -> bool:
+        """Start once on the final port. Quiet builds omit layer counters."""
+        self._vulkan_device = device
+        self.command = self._gpu_command(self.port, self.gpu_layers)
+        started = time.monotonic()
+        proc = None
+        try:
+            proc = self._launch(self.command)
+            if self._poll_health(timeout_s=90.0) and proc.poll() is None:
+                evidence = self._offload_evidence(requested_layers=self.gpu_layers)
+                count = evidence.get("offloaded_count")
+                if count != 0:
+                    self.mode = "gpu" if count else "vulkan-requested"
+                    self.evidence = dict(evidence, device=device)
+                    self.startup_health_s = time.monotonic() - started
+                    proof = f"{count} layers offloaded" if count else "layer count unavailable"
+                    print(f"[llama] NVIDIA {device} ready (-ngl {self.gpu_layers}, {proof})")
+                    return True
+                print(f"[llama] {device} explicitly reported zero GPU layers")
+        except OSError as exc:
+            print(f"[llama] {device} launch error: {exc}")
+        if proc is not None and proc.poll() is None:
+            self._stop(proc)
+        self._vulkan_device = None
+        self.proc = None
+        print(f"[llama] NVIDIA {device} startup failed. Checking fallback.")
+        return False
+
     def start(self, prefer_gpu: bool = True) -> dict:
         """Start llama-server, GPU-first with CPU fallback.
 
         Returns a report dict: {proc, mode, command, evidence, health_s}.
         Raises RuntimeError only when even the CPU fallback could not start
         (a real outage — not something we silently swallow)."""
-        gpu = self.detect_gpu() if prefer_gpu else None
+        device = self._nvidia_vulkan() if prefer_gpu and self.gpu_layers > 0 else None
+        if device and self._start_vulkan(device):
+            return self._report()
+        gpu = self.detect_gpu() if prefer_gpu and self.gpu_layers > 0 else None
         cuda = bool(gpu and self.gpu_binary_ready())
-        self._vulkan_device = self._nvidia_vulkan() if prefer_gpu and not cuda else None
-        if self._vulkan_device:
-            print(f"[llama] Probing NVIDIA {self._vulkan_device}")
-            gpu = gpu or {"name": self._vulkan_device, "vram_mib": None, "driver": None}
-
-        if cuda or self._vulkan_device:
+        if cuda:
             result = self._try_gpu(gpu)
             if result is not None:
                 self.evidence = result["evidence"]
@@ -303,7 +323,9 @@ class LlamaCppServerManager:
         self.mode = "cpu"
         if not prefer_gpu:
             reason = "CPU requested"
-        elif not cuda and not self._vulkan_device:
+        elif device:
+            reason = f"NVIDIA {device} failed to start"
+        elif not cuda:
             reason = "no usable CUDA or NVIDIA Vulkan device detected"
         else:
             reason = self.evidence.get("reason") or "GPU offload unverified"
@@ -311,9 +333,10 @@ class LlamaCppServerManager:
         self.evidence = {"reason": reason,
                          "cmd": self.build_command("cpu")}
         cmd = self.build_command("cpu")
+        started = time.monotonic()
         self._launch(cmd)
         ok = self._poll_health(timeout_s=120.0)
-        self.startup_health_s = time.monotonic()  # placeholder, refined below
+        self.startup_health_s = time.monotonic() - started
         if not ok:
             tail = self._read_log(self.log_path).strip().splitlines()[-15:]
             raise RuntimeError("CPU llama-server failed to become healthy: "
@@ -541,7 +564,7 @@ class ModelServerLauncher:
     def ensure(self, prefer_gpu: bool = True) -> tuple[bool, str]:
         """Reuse a serving model server, otherwise start one. Never raises."""
         if self.is_running():
-            return True, (f"model server already running on "
+            return True, (f"reusing server (device unverified) on "
                           f"http://{self.host}:{self.port}")
         if self.port_in_use():
             return False, (f"port {self.port} is busy but /v1/models does not "
