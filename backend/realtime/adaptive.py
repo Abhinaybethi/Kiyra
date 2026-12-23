@@ -19,10 +19,10 @@ def mode_for(mode, question, kind, followup=False):
 
 
 def retrieval_query(question, resolution):
-    if not resolution or not resolution.followup:
+    if not getattr(resolution, "followup", False):
         return question
     resolved = resolution.resolved_question or question
-    subject = resolution.referent or resolution.topic
+    subject = getattr(resolution, "referent", "") or getattr(resolution, "topic", "")
     if subject and subject.casefold() not in resolved.casefold():
         return f"{subject} — {resolved}"
     return resolved

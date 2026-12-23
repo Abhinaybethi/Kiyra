@@ -2091,8 +2091,9 @@ class StealthOverlayApp:
             try:
                 async with websockets.connect(url, **connect_kwargs) as ws:
                     # Never replay queued speech from a disconnected session.
-                    self.session_tools.reset()
-                    for _ in range(self._audio_queue.qsize() if reconnecting else 0):
+                    if hasattr(self, "session_tools"):
+                        self.session_tools.reset()
+                    for _ in range(self._audio_queue.qsize() if reconnecting and hasattr(self, "_audio_queue") else 0):
                         try:
                             self._audio_queue.get_nowait()
                         except queue.Empty:
