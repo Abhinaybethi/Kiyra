@@ -55,3 +55,33 @@ class PracticeTests(unittest.TestCase):
         self.assertEqual(score["Aptitude"], (1, 2))
         self.assertEqual(score["Coding first attempt"], (0, 6))
         self.assertIn("passed on retry: 6", output.getvalue())
+
+
+class GradingTests(unittest.TestCase):
+    def test_option_extraction(self):
+        from practice.grading import parse_choice
+        for reply in ["C", "C) 50", "50", "Calculation 500 × 0.1 = 50\n**Answer: C) 50**",
+                      "The correct option is C.", "Final answer: 50", r"\boxed{C}"]:
+            self.assertEqual(parse_choice(reply, [55, 40, 50, 45]), "C", reply)
+        for reply in ["A or C", "B) 50", "Answer: A\nAnswer: C", "500 × 0.1 = 50", ""]:
+            self.assertIsNone(parse_choice(reply, [55, 40, 50, 45]), reply)
+        self.assertEqual(parse_choice("B) 10", [9, 10, 11, 8]), "B")
+
+    def test_new_syntax(self):
+        tasks = list(problems(42))
+        for i, body in [
+            (0, "a = list(x)\n    a.reverse()\n    return ''.join(a)"),
+            (2, "a = []\n    for v in x:\n        if v not in a:\n            a.append(v)\n    return len(a)"),
+            (2, "a = set()\n    for v in x:\n        a.add(v)\n    return len(a)"),
+            (3, "return sum([v for v in x if v % 2 == 0])"),
+            (3, "a = [0]\n    for v in x:\n        if v % 2 == 0:\n            a.append(v)\n    return sum(a)"),
+            (5, "a = list(set(x))\n    a.sort()\n    return a"),
+        ]:
+            ok, detail = check("def solve(x):\n    " + body, tasks[i].cases)
+            self.assertTrue(ok, detail)
+
+    def test_no_input_mutation(self):
+        cases = [([2, 1], [1, 2])]
+        self.assertTrue(check("def solve(x):\n    x.sort()\n    return x", cases)[0])
+        self.assertEqual(cases[0][0], [2, 1])
+        self.assertFalse(check("def solve(x):\n    x.append(x)\n    return x", cases)[0])

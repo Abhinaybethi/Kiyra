@@ -1,7 +1,7 @@
 """Run with python -m practice from backend."""
 import argparse
 import json
-import re
+from .grading import parse_choice
 import secrets
 import urllib.request
 from itertools import islice
@@ -30,31 +30,37 @@ def read_code():
 def drill(mode, seed, count, ask=None):
     scores = {}
     if mode in ("all", "aptitude"):
-        correct = 0
+        correct = unclear = 0
         for item in islice(quizzes(seed, (count+5)//6), count):
             print("\n" + item.prompt())
             if ask:
                 reply = ask(item.prompt() + "\nRespond with just one letter A, B, C or D.")
-                print("Model:", repr(reply[:80]))
+                print("Model ending:", repr(reply[-180:]))
             else:
                 reply = input("Your choice > ")
-            choice = reply.strip().upper()
-            ok = bool(re.fullmatch("[ABCD]", choice)) and choice == item.letter
-            correct += ok
-            print("Correct" if ok else "Missed", item.letter, item.explanation)
+            choice = parse_choice(reply, item.options)
+            correct += choice == item.letter
+            unclear += choice is None
+            status = "Unclear" if choice is None else ("Correct" if choice == item.letter else "Wrong")
+            print(status, choice or "-", "| Expected", item.letter, item.explanation)
+        print("Aptitude breakdown:", correct, "correct,", count-correct-unclear, "wrong,", unclear, "unclear")
         scores["Aptitude"] = (correct, count)
     if mode in ("all", "coding"):
-        correct = repaired = 0
+        correct = repaired = unchecked = 0
         tasks = list(problems(seed))
         for task in tasks:
             print("\n" + task.title)
             prompt = (task.title + ". Write only Python def solve(x): without annotations. "
                       "Use simple assignment, for, if, comparisons, slices, +, -, %, +=, "
-                      "sum, set, sorted, len, range, list, reversed. No imports or comprehensions.")
+                      "sum, set, sorted, len, range, list, reversed. No imports. For strings prefer slicing.")
             for attempt in range(2):
                 source = ask(prompt) if ask else read_code()
                 ok, reason = check(source, task.cases)
                 print(reason)
+                if not ok and attempt == 0 and not reason.startswith("x="):
+                    unchecked += 1
+                if not ok and ask:
+                    print("Model code:", repr(source[:1500]))
                 if ok:
                     correct += attempt == 0
                     repaired += attempt == 1
@@ -65,6 +71,8 @@ def drill(mode, seed, count, ask=None):
                     prompt += f"\nPrevious attempt:\n{source[:1500]}\nCheck failed: {reason}. Revise."
             print("Reference solution\n" + task.solution + "\n" + task.complexity)
         scores["Coding first attempt"] = (correct, len(tasks))
+        print("Coding first attempt:", correct, "passed,", len(tasks)-correct-unchecked,
+              "output mismatches,", unchecked, "unverified")
         print("Additional tasks passed on retry:", repaired)
     for topic, (passed, total) in scores.items():
         print(f"{topic}   {passed}/{total}")

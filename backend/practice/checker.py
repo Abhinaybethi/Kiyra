@@ -3,7 +3,8 @@ import ast
 import operator
 import re
 
-OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mod: operator.mod,
+OPS = {ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b,
+       ast.Add: operator.add, ast.Sub: operator.sub, ast.Mod: operator.mod,
        ast.FloorDiv: operator.floordiv, ast.Eq: operator.eq, ast.NotEq: operator.ne,
        ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge}
 FUNCTIONS = dict(len=len, sum=sum, min=min, max=max, abs=abs, sorted=sorted,
@@ -15,6 +16,12 @@ def bounded(value):
         raise ValueError("integer limit")
     if isinstance(value, (str, list, set, range)) and len(value) > 256:
         raise ValueError("sequence limit")
+    return value
+
+
+def scalar(value):
+    if type(value) not in (int, str, bool, type(None)):
+        raise ValueError("unsupported nested collection")
     return value
 
 
@@ -43,8 +50,23 @@ class Machine:
                 return v
             case ast.Name(id=name):
                 return self.env[name]
-            case ast.List(elts=[]):
-                return []
+            case ast.List(elts=items):
+                return [scalar(e(n)) for n in items]
+            case ast.ListComp(elt=elt, generators=[ast.comprehension(
+                    target=ast.Name(id=name), iter=seq, ifs=conditions, is_async=0)]):
+                data = e(seq)
+                previous = self.env
+                self.env = previous.copy()
+                result = []
+                try:
+                    for item in data:
+                        self.tick()
+                        self.env[name] = item
+                        if all(e(c) for c in conditions):
+                            result.append(scalar(e(elt)))
+                finally:
+                    self.env = previous
+                return result
             case ast.Subscript(value=v, slice=s):
                 return e(v)[e(s)]
             case ast.Slice(lower=a, upper=b, step=c):
@@ -83,6 +105,20 @@ class Machine:
                     for item in self.expr(v):
                         self.env[name] = item
                         self.block(body)
+                case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=name),
+                                                              attr=method), args=args, keywords=[])):
+                    obj = self.env[name]
+                    if method == "append" and type(obj) is list and len(args) == 1:
+                        obj.append(scalar(self.expr(args[0])))
+                    elif method == "add" and type(obj) is set and len(args) == 1:
+                        obj.add(scalar(self.expr(args[0])))
+                    elif method == "reverse" and type(obj) is list and not args:
+                        obj.reverse()
+                    elif method == "sort" and type(obj) is list and not args:
+                        obj.sort()
+                    else:
+                        raise ValueError("unsupported method " + method)
+                    bounded(obj)
                 case ast.Expr(value=ast.Constant(value=str())):
                     continue
                 case _:
@@ -109,9 +145,9 @@ def check(source, cases):
                 or fn.returns or getattr(fn, "type_params", [])):
             return False, "expected def solve(x)"
         for arg, expected in cases:
-            actual = Machine(arg).run(fn.body)
+            actual = Machine(arg.copy() if isinstance(arg, list) else arg).run(fn.body)
             if type(actual) is not type(expected) or actual != expected:
                 return False, f"x={arg!r} expected {expected!r}, got {actual!r}"
         return True, f"{len(cases)} cases passed"
     except (SyntaxError, ValueError, LookupError, TypeError, ArithmeticError, RecursionError) as exc:
-        return False, f"{type(exc).__name__} {str(exc)[:90]}"
+        return False, f"unchecked: {type(exc).__name__} {str(exc)[:90]}"
