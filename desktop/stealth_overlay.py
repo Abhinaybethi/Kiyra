@@ -260,6 +260,7 @@ except Exception:
 
 # Interview audio has exactly one source: Windows WASAPI loopback.  There is
 # deliberately no sounddevice/microphone import in this module.
+from session_tools import SessionTools
 from audio_loopback import (
     MONITOR_INTERVAL_SECONDS,
     LoopbackCapture,
@@ -370,6 +371,7 @@ class StealthOverlayApp:
         self.loopback_device = None
 
         # Internal state
+        self.session_tools = SessionTools()
         self._audio_queue: queue.Queue[bytes] = queue.Queue(maxsize=50)
         self._stop_event = threading.Event()
         self._capture_thread: Optional[threading.Thread] = None
@@ -1762,6 +1764,7 @@ class StealthOverlayApp:
 
     def _bind_shortcuts(self):
         """Bind global hotkeys."""
+        self.root.bind("<F8>", lambda e: self.session_tools.open(self))
         self.root.bind("<F9>", lambda e: self.toggle_visibility())
         self.root.bind("<F10>", lambda e: self.toggle_click_through())
         # Phase 5.5 Shift+Alt shortcuts (GirGit-style overlay chrome).
@@ -2083,9 +2086,18 @@ class StealthOverlayApp:
                 "Authorization": f"Bearer {self.auth_token}"}
 
         backoff = 1.0
+        reconnecting = False
         while not self._stop_event.is_set():
             try:
                 async with websockets.connect(url, **connect_kwargs) as ws:
+                    # Never replay queued speech from a disconnected session.
+                    self.session_tools.reset()
+                    for _ in range(self._audio_queue.qsize() if reconnecting else 0):
+                        try:
+                            self._audio_queue.get_nowait()
+                        except queue.Empty:
+                            break
+                        self._ws_audio_dropped += 1
                     self.websocket = ws
                     self.ws_connected = True
                     self._ui_set_status("Connected ✓", ok=True)
@@ -2112,6 +2124,7 @@ class StealthOverlayApp:
                 self._ui_turn_error({"code": "answer_generation_failed",
                                      "message": "Disconnected. Retry after reconnecting."})
             self._ui_set_status(f"Disconnected ({backoff:.0f}s)", ok=False)
+            reconnecting = True
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30.0)
 
@@ -2126,6 +2139,7 @@ class StealthOverlayApp:
                 )
                 if wav_bytes:
                     await self.websocket.send(wav_bytes)
+                    self.session_tools.last_frame = time.monotonic()
             except queue.Empty:
                 continue  # no audio yet, loop
             except Exception as e:
@@ -2144,6 +2158,7 @@ class StealthOverlayApp:
                 ev_type = data.get("type")
                 payload = data.get("payload", {})
 
+                self.session_tools.observe(ev_type, payload)
                 if ev_type == "ping":
                     await self.websocket.send(json.dumps({"type": "pong"}))
                 elif ev_type == "question.detected":

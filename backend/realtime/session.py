@@ -72,6 +72,7 @@ from realtime.memory import ContextBuilder, Resolution, RetrievalCache, SessionM
 from realtime.formatting import answer_issues, live_answer, plain_answer, trim_dangling_sentence
 from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
+from realtime.adaptive import grounding, mode_for, retrieval_query
 from realtime.prompts import live_prose_request, realtime_system, qtype_for_question
 from realtime.transcription import final_stt_busy, transcribe_with_lock
 from realtime.transcript import (
@@ -1477,7 +1478,7 @@ class LiveSession:
                 return hit[0], "cache"
 
         # 2) Reuse a recent prefetch (it was fresh when it ran) — remember it.
-        if self._prefetch_context and self._prefetch_question and \
+        if not getattr(resolution, "followup", False) and self._prefetch_context and self._prefetch_question and \
                 similarity(self._prefetch_question, question) >= 0.6:
             context, metrics = self._prefetch_context
             self._prefetch_context = None
@@ -1687,7 +1688,7 @@ class LiveSession:
         async def resume():
             try:
                 return await asyncio.wait_for(self._bounded_rag(
-                    question, resolution=resolution, perf=perf, top_k=top_k,
+                    retrieval_query(question, resolution), resolution=resolution, perf=perf, top_k=top_k,
                     max_context_chars=max_chars, qtype=qtype), timeout=0.3)
             except asyncio.TimeoutError:
                 return "", "no-rag-fastpath"
@@ -1792,6 +1793,7 @@ class LiveSession:
                     }
             await self.send(EventType.ANSWER_GENERATING, {
                 "agent": "realtime_answer",
+                "source": source,
                 "question": question,
                 "request_id": request_id,
                 "analysis": analysis.to_dict(),
@@ -1815,7 +1817,8 @@ class LiveSession:
 
             prompt_start = time.monotonic()
             system = realtime_system(
-                settings.answer_mode, requires_code=bool(analysis.requires_code),
+                mode_for(settings.answer_mode, question, qtype, resolution.followup),
+                requires_code=bool(analysis.requires_code),
                 qtype=qtype, question=question)
             user_prompt = ContextBuilder.assemble(
                 question=question,
@@ -1834,6 +1837,7 @@ class LiveSession:
                     analysis=analysis, resolution=resolution, qtype=qtype)
             if note:
                 user_prompt = f"{user_prompt}\n\n{note}"
+            system += grounding(analysis, context, project_evidence, resolution)
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
 
@@ -2009,7 +2013,7 @@ class LiveSession:
                 "star": None,
                 "follow_up_questions": [],
                 "confidence": confidence,
-                "mode": settings.answer_mode,
+                "mode": mode_for(settings.answer_mode, question, qtype, resolution.followup),
                 "request_id": request_id,
                 "latency_ms": int(latency["total_ms"]),
                 "ttft_ms": int(latency["llm_ttft_ms"]),
@@ -2240,7 +2244,8 @@ class LiveSession:
 
             prompt_start = time.monotonic()
             system = realtime_system(
-                settings.answer_mode, requires_code=bool(analysis.requires_code),
+                mode_for(settings.answer_mode, question, qtype, resolution.followup),
+                requires_code=bool(analysis.requires_code),
                 qtype=qtype, question=question)
             user_prompt = ContextBuilder.assemble(
                 question=question,
@@ -2256,6 +2261,7 @@ class LiveSession:
             system, user_prompt, per_type_max = live_prose_request(
                 system, user_prompt, per_type_max, question=question,
                 analysis=analysis, resolution=resolution, qtype=qtype)
+            system += grounding(analysis, context, project_evidence, resolution)
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
@@ -2364,7 +2370,7 @@ class LiveSession:
                     "star": None,
                     "follow_up_questions": [],
                     "confidence": confidence,
-                    "mode": settings.answer_mode,
+                    "mode": mode_for(settings.answer_mode, question, qtype, resolution.followup),
                     "request_id": request_id,
                     "latency_ms": int((time.monotonic() - started) * 1000),
                     "ttft_ms": int((first_token_at - started) * 1000) if first_token_at else 0,

@@ -161,7 +161,7 @@ class Settings(BaseSettings):
     # zero tokens. Keep this above a worst-case cold load; warm turns are still
     # fast because the first token arrives as soon as it is ready.
     realtime_first_token_timeout: int = 60
-    answer_mode: str = "detailed"  # short | medium | detailed (real-time default: detailed)
+    answer_mode: str = "auto"  # auto | short | medium | detailed
     answer_max_tokens: int = 300  # Default cap (legacy / detailed path)
 
     # Per-question-type output caps, in TOKENS (the word targets live in
