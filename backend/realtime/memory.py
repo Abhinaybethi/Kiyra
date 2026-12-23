@@ -493,6 +493,8 @@ def _length_rule() -> str:
     """Echo the spoken target without overriding code requirements."""
     from realtime.prompts import spoken_length
 
+    if (settings.answer_mode or "").lower() == "auto":
+        return "Follow the length selected in the system prompt."
     target = spoken_length((settings.answer_mode or "detailed").lower())
     return (f"For complex prose aim for {target}. Keep simple answers short. Give one direct sentence, then a "
             "blank line and supporting details. For code follow the system prompt.")
