@@ -496,8 +496,10 @@ def _length_rule() -> str:
     if (settings.answer_mode or "").lower() == "auto":
         return "Follow the length selected in the system prompt."
     target = spoken_length((settings.answer_mode or "detailed").lower())
-    return (f"For complex prose aim for {target}. Keep simple answers short. Give one direct sentence, then a "
-            "blank line and supporting details. For code follow the system prompt.")
+    mode = (settings.answer_mode or "detailed").lower()
+    return (f"For complex prose, {mode} mode means {target}. Keep simple answers short. "
+            "For code follow the system prompt. Finish the last "
+            "sentence — a cut-off answer is a failed answer.")
 
 
 def _answer_requirements(analysis=None) -> str:
@@ -592,7 +594,8 @@ class ContextBuilder:
             if project_evidence and project_evidence.strip():
                 ordered.append(("PROJECT EVIDENCE", project_evidence.strip()))
             recent = sections.get("RECENT CONVERSATION", "(none)")
-            if not resolution.followup:
+            if not resolution.followup and not ContextResolver.is_followup(
+                    current, bool(memory.turns)):
                 recent = "\n".join(line for line in recent.splitlines()
                                    if not line.startswith("  A (earlier"))
             ordered.append(("RECENT CONVERSATION", recent))
@@ -606,6 +609,11 @@ class ContextBuilder:
                 if topics:
                     # Supersede the generic no-headings directive for definition lists.
                     hints = {
+                        "Nginx": "Web server and reverse proxy forwarding HTTP requests to an application.",
+                        "PM2": "Node.js process manager that monitors and restarts applications.",
+                        "EC2": "Virtual compute instance that can host an application.",
+                        "RDS": "Managed relational database service.",
+                        "S3": "Object storage for files and media.",
                         "Currying": "Transform a multi-argument function into nested unary functions, e.g. add(2)(3).",
                         "Throttling": "Limit execution frequency, e.g. one scroll update per 100 ms.",
                         "Debouncing": "Wait for a quiet interval after the last event, e.g. a search input.",

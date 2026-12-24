@@ -49,6 +49,18 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(self.app._stable_answer_txt.delete.call_count, 1)
         self.app.ans_canvas.yview_moveto.assert_called_once_with(0)
 
+    def test_paused_tail_and_stale_callback(self):
+        self.app._active_request_id = "one"
+        self.stream("I used faster-whisper")
+        flush = self.app.root.after.call_args.args[1]
+        flush()
+        self.assertEqual(self.body, "I used faster-whisper")
+        self.stream(" for recognition")
+        old = self.app.root.after.call_args.args[1]
+        self.app._active_request_id = "two"
+        old()
+        self.assertNotIn("recognition", self.body)
+
     def test_keep_real_correction(self):
         self.stream("Express is a runtime. ")
         self.app._ui_update_answer({"answer": "Express is a framework."})

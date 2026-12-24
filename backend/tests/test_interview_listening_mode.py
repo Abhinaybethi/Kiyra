@@ -1104,3 +1104,32 @@ async def test_utterance_tasks_serialize_on_lock(monkeypatch):
     await asyncio.wait_for(asyncio.gather(t1, t2), timeout=2.0)
     assert seen == [
         ("start", "t1"), ("done", "t1"), ("start", "t2"), ("done", "t2")]
+
+@pytest.mark.asyncio
+async def test_three_rearmed_turns_reach_desktop(monkeypatch):
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "desktop"))
+    from session_tools import SessionTools
+
+    tracker = SessionTools()
+    session = make_session()
+    monkeypatch.setattr(session_mod, "retrieve_context_sync", lambda *a, **k: ("", {}))
+    send = session.ws.send_text
+
+    async def observe(text):
+        event = json.loads(text)
+        tracker.observe(event["type"], event.get("payload") or {})
+        await send(text)
+
+    monkeypatch.setattr(session.ws, "send_text", observe)
+    await session._start_listening()
+    for index, question in enumerate(("What is Nginx?", "What is PM2?", "How do these differ?"), 1):
+        monkeypatch.setattr(session_mod, "transcribe_with_lock",
+                            lambda *a, q=question, **k: stt_result(q))
+        tracker.last_frame = time.monotonic()
+        await session._handle_utterance(make_utterance(), 0.0)
+        tracker.observe("local.send", {})
+        await session._handle_text_message(json.dumps({"type": "turn.send", "payload": {}}))
+        await session._answer_task
+        assert tracker.clean == index, tracker.result
+    assert "passed" in tracker.summary(True, 0)

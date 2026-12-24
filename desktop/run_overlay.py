@@ -101,6 +101,9 @@ def main() -> int:
         print(f"[DESKTOP_RUNTIME] startup refused: {exc}", file=sys.stderr)
         return 2
     # -u keeps the pipeline logs live when stdout is redirected to a file.
+    if sys.argv[1:2] == ["--check"]:
+        return subprocess.call([interpreter, "-u", str(HERE / "check_live.py"),
+                                *sys.argv[2:]], cwd=str(ROOT))
     return subprocess.call([interpreter, "-u", str(OVERLAY), *sys.argv[1:]],
                            cwd=str(ROOT))
 

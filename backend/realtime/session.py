@@ -72,7 +72,7 @@ from realtime.memory import ContextBuilder, Resolution, RetrievalCache, SessionM
 from realtime.formatting import answer_issues, live_answer, plain_answer, trim_dangling_sentence
 from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
-from realtime.adaptive import grounding, mode_for, retrieval_query
+from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
 from realtime.prompts import live_prose_request, realtime_system, qtype_for_question
 from realtime.transcription import final_stt_busy, transcribe_with_lock
 from realtime.transcript import (
@@ -1974,6 +1974,7 @@ class LiveSession:
             if not answer.strip():
                 raise AIProviderError("No answer generated. Check model availability and retry.")
             issues = answer_issues(answer, question, qtype)
+            issues.extend(evidence_warnings(analysis, context, project_evidence))
             if metrics.get("finish_reason") == "length":
                 issues.append("Output limit reached")
             perf.mark("generation_complete")
@@ -2351,6 +2352,7 @@ class LiveSession:
                 if not answer.strip():
                     raise AIProviderError("No answer generated. Check model availability and retry.")
                 issues = answer_issues(answer, question, qtype)
+                issues.extend(evidence_warnings(analysis, context, project_evidence))
                 if metrics.get("finish_reason") == "length":
                     issues.append("Output limit reached")
                 self._answers_generated += 1

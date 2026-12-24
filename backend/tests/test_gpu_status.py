@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,11 @@ def _no_nvidia_probe(monkeypatch):
     monkeypatch.setattr(gpu_status, "_nvidia_gpu_state", lambda: {})
 
 
+@pytest.fixture
+def windows_power(monkeypatch):
+    monkeypatch.setattr(gpu_status, "platform", SimpleNamespace(system=lambda: "Windows"))
+
+
 def test_probe_never_raises_and_reports_supported_flag(monkeypatch):
     """The probe must degrade gracefully — it runs on every /health call."""
     monkeypatch.setattr(gpu_status, "_ac_line_status", lambda: None)
@@ -26,7 +32,7 @@ def test_probe_never_raises_and_reports_supported_flag(monkeypatch):
     assert isinstance(state["note"], str)
 
 
-def test_battery_state_produces_an_explanation(monkeypatch):
+def test_battery_state_produces_an_explanation(monkeypatch, windows_power):
     """On battery the probe MUST explain the slowdown — that is its whole job."""
     monkeypatch.setattr(gpu_status, "_ac_line_status", lambda: 0)
     monkeypatch.setattr(gpu_status, "_power_scheme", lambda: "Balanced")
@@ -35,7 +41,7 @@ def test_battery_state_produces_an_explanation(monkeypatch):
     assert "charger" in state["note"].lower()
 
 
-def test_ac_state_has_no_warning(monkeypatch):
+def test_ac_state_has_no_warning(monkeypatch, windows_power):
     monkeypatch.setattr(gpu_status, "_ac_line_status", lambda: 1)
     monkeypatch.setattr(gpu_status, "_power_scheme", lambda: "Best performance")
     state = gpu_status.gpu_power_state()
@@ -45,7 +51,7 @@ def test_ac_state_has_no_warning(monkeypatch):
 
 # ── hybrid graphics: the dGPU is capped even while on AC ───────────────────
 
-def test_capped_dgpu_is_reported_even_on_ac(monkeypatch):
+def test_capped_dgpu_is_reported_even_on_ac(monkeypatch, windows_power):
     """The real trap: on AC, battery advice is useless.
 
     This laptop (Acer Aspire A715-79G) holds the RTX 3050 at 30 W of its
@@ -74,7 +80,7 @@ def test_capped_dgpu_is_reported_even_on_ac(monkeypatch):
     assert state["display_active"] is False
 
 
-def test_uncapped_dgpu_on_ac_has_no_note(monkeypatch):
+def test_uncapped_dgpu_on_ac_has_no_note(monkeypatch, windows_power):
     """A GPU running at its default TGP is fine — no warning."""
     monkeypatch.setattr(gpu_status, "_ac_line_status", lambda: 1)
     monkeypatch.setattr(gpu_status, "_power_scheme", lambda: "Balanced")
@@ -87,7 +93,7 @@ def test_uncapped_dgpu_on_ac_has_no_note(monkeypatch):
     assert state["note"] == ""
 
 
-def test_battery_note_wins_over_the_tgp_note(monkeypatch):
+def test_battery_note_wins_over_the_tgp_note(monkeypatch, windows_power):
     """On battery the battery explanation is the actionable one."""
     monkeypatch.setattr(gpu_status, "_ac_line_status", lambda: 0)
     monkeypatch.setattr(gpu_status, "_power_scheme", lambda: "Balanced")

@@ -8,12 +8,26 @@ latency on a hybrid-graphics laptop.
 from __future__ import annotations
 
 import sys
+from unittest.mock import Mock
 
 import pytest
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0].rsplit("/", 1)[0])
 
 from ai import gpu_tuning  # noqa: E402
+
+
+@pytest.fixture
+def windows_preferences(monkeypatch):
+    # Exercise the Windows branch without changing global os.name or writing
+    # real GPU preferences on the developer's laptop.
+    monkeypatch.setattr(gpu_tuning, "os", Mock(name="os", wraps=gpu_tuning.os))
+    gpu_tuning.os.name = "nt"
+    monkeypatch.setattr(gpu_tuning, "_read_preferences", lambda: {})
+    monkeypatch.setattr(gpu_tuning, "_write_preference", lambda *args: True)
+    monkeypatch.setattr(gpu_tuning, "_ollama_executable", lambda: "")
+    monkeypatch.setattr(gpu_tuning, "_current_python_executable", lambda: "")
+    monkeypatch.setattr("ai.gpu_status._power_scheme", lambda: "")
 
 
 def test_ensure_never_raises_and_reports_supported(monkeypatch):
@@ -26,7 +40,7 @@ def test_ensure_never_raises_and_reports_supported(monkeypatch):
     assert "plan_is_fast" in result
 
 
-def test_ensure_writes_the_preference_for_ollama(monkeypatch):
+def test_ensure_writes_the_preference_for_ollama(monkeypatch, windows_preferences):
     written: list = []
 
     monkeypatch.setattr(gpu_tuning, "_read_preferences", lambda: {})
@@ -49,7 +63,7 @@ def test_ensure_writes_the_preference_for_ollama(monkeypatch):
         assert value == "GpuPreference=2;"
 
 
-def test_ensure_does_not_rewrite_an_existing_preference(monkeypatch):
+def test_ensure_does_not_rewrite_an_existing_preference(monkeypatch, windows_preferences):
     written: list = []
     monkeypatch.setattr(
         gpu_tuning, "_read_preferences",
@@ -67,7 +81,7 @@ def test_ensure_does_not_rewrite_an_existing_preference(monkeypatch):
     assert not written
 
 
-def test_ensure_reports_a_write_failure_instead_of_raising(monkeypatch):
+def test_ensure_reports_a_write_failure_instead_of_raising(monkeypatch, windows_preferences):
     monkeypatch.setattr(gpu_tuning, "_read_preferences", lambda: {})
     monkeypatch.setattr(gpu_tuning, "_write_preference", lambda *a: False)
     monkeypatch.setattr(gpu_tuning, "_ollama_executable", lambda: "C:/x/ollama.exe")
@@ -77,14 +91,14 @@ def test_ensure_reports_a_write_failure_instead_of_raising(monkeypatch):
     assert result["applied"] == []
 
 
-def test_power_plan_detection_marks_a_performance_plan(monkeypatch):
+def test_power_plan_detection_marks_a_performance_plan(monkeypatch, windows_preferences):
     monkeypatch.setattr("ai.gpu_status._power_scheme", lambda: "High performance")
     result = gpu_tuning.ensure_high_performance_gpu()
     assert result["plan"] == "High performance"
     assert result["plan_is_fast"] is True
 
 
-def test_power_plan_detection_marks_balanced_as_slow(monkeypatch):
+def test_power_plan_detection_marks_balanced_as_slow(monkeypatch, windows_preferences):
     monkeypatch.setattr("ai.gpu_status._power_scheme", lambda: "Balanced")
     result = gpu_tuning.ensure_high_performance_gpu()
     assert result["plan"] == "Balanced"

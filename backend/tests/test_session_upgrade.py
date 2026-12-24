@@ -99,3 +99,64 @@ class SessionUpgrade(unittest.TestCase):
         result = asyncio.run(practice.ask(ws, "question"))
         self.assertEqual(result["answer"], "abc")
         self.assertIsNotNone(result["first_ms"])
+
+
+class LiveReadiness(unittest.TestCase):
+    def test_audio_evidence_and_expiry(self):
+        state = tools.SessionTools()
+        with patch.object(tools.time, "monotonic", return_value=50) as clock:
+            for n in range(3):
+                state.last_frame = clock.return_value
+                state.observe("transcript.segment", dict(text="Explain PM2"))
+                state.observe("answer.generating", dict(source="send", question="Explain PM2", request_id=str(n)))
+                state.observe("session.error", dict(request_id="old"))
+                clock.return_value += 0.4
+                state.observe("answer.streamed", dict(request_id=str(n), delta="PM2"))
+                clock.return_value += 0.5
+                state.observe("answer.generated", dict(request_id=str(n), answer="PM2 manages processes"))
+            self.assertEqual(state.clean, 3)
+            self.assertIn("passed", state.summary(True, 0))
+            self.assertIn("dropped", state.summary(True, 1))
+            self.assertIn("Disconnected", state.summary(False, 0))
+            clock.return_value += 181
+            self.assertIn("expired", state.summary(True, 0))
+
+    def test_rejected_audio(self):
+        state = tools.SessionTools()
+        state.observe("listening.started", dict(turn_id="t2"))
+        state.observe("transcript.segment", dict(text="Old", turn_id="t1"))
+        self.assertIsNone(state.turn)
+        state.observe("transcript.segment", dict(text="New", turn_id="t2"))
+        state.observe("answer.generating", dict(source="send", question="New", request_id="a"))
+        state.observe("session.error", dict(request_id="a"))
+        state.observe("answer.generated", dict(request_id="a", answer="late"))
+        self.assertIn("interrupted", state.result)
+        self.assertEqual(state.clean, 0)
+
+    def test_grounding_warning(self):
+        from realtime.adaptive import evidence_warnings
+        project = Record(project_related=True, intent="project")
+        self.assertTrue(evidence_warnings(project, " ", None))
+        self.assertFalse(evidence_warnings(project, "", "verified source"))
+        self.assertFalse(evidence_warnings(Record(project_related=False, intent="technical_concept"), "", ""))
+
+    def test_deployment_concepts(self):
+        from realtime.prompts import live_prose_request
+        from realtime.question_analyzer import analyze_question
+        for q, term in [("What is PM2?", "process manager"), ("Compare Nginx and PM2.", "reverse proxy")]:
+            system, _, _ = live_prose_request("initial", "context", 500, question=q,
+                analysis=analyze_question(q), resolution=Record(followup=False), qtype="conceptual")
+            self.assertIn(term, system)
+
+    def test_send_deadline_counts_pre_generation_wait(self):
+        state = tools.SessionTools()
+        with patch.object(tools.time, "monotonic", return_value=90) as clock:
+            state.observe("transcript.segment", dict(text="Why?"))
+            state.observe("local.send", {})
+            clock.return_value += 3
+            state.last_frame = clock.return_value
+            state.observe("answer.generating", dict(source="send", question="Why?", request_id="b"))
+            state.observe("answer.streamed", dict(request_id="b", delta="Because"))
+            state.observe("answer.generated", dict(request_id="b", answer="Because"))
+            self.assertIn("slow first chunk", state.result)
+            self.assertEqual(state.clean, 0)

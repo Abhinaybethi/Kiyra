@@ -564,7 +564,7 @@ class ModelServerLauncher:
     def ensure(self, prefer_gpu: bool = True) -> tuple[bool, str]:
         """Reuse a serving model server, otherwise start one. Never raises."""
         if self.is_running():
-            return True, (f"reusing server (device unverified) on "
+            return True, (f"server already running (device unverified) on "
                           f"http://{self.host}:{self.port}")
         if self.port_in_use():
             return False, (f"port {self.port} is busy but /v1/models does not "

@@ -213,7 +213,7 @@ def live_answer(text: str, question: str, qtype: str, requires_code: bool) -> st
     if len(parts) == 1:
         parts = re.split(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])", parts[0], maxsplit=1)
     if len(parts) == 1:
-        return "Answer\n" + parts[0]
+        return ("Answer\n" if qtype == "behavioral" else "") + parts[0]
     return f"{first}\n{parts[0]}\n\n{rest}\n{parts[1]}"
 
 
