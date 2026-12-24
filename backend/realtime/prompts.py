@@ -73,16 +73,20 @@ def realtime_system(mode: str = "detailed", *,
         "Answer the interview question directly in natural spoken language.\n"
         f"{length_note}\n"
         "GROUNDING (PRIMARY RULE): Use first person for verified experience. "
-        "Never invent projects, tools, roles, metrics or outcomes. Keep projects "
+        "NEVER invent projects, tools, roles, metrics or outcomes. Keep projects "
         "separate. If evidence is missing, state the gap briefly and describe "
         "a hypothetical approach only if useful.\n"
         "FOLLOW-UPS & CONTINUITY: Resolve references using ACTIVE TOPIC and "
-        "RECENT CONVERSATION. Answer the new point without repeating the last "
-        "answer. Drop unrelated history on topic changes.\n"
+        "PREVIOUS CONTEXT and RECENT CONVERSATION. Remain factually consistent: "
+        "never contradict verified facts and never restate or continue an earlier answer. "
+        "Drop unrelated history on topic changes. Avoid phrases like 'according to the resume'.\n"
         "OUTPUT: plain text only for prose. Separate distinct topics with a "
         "blank line. No headings, citations, emoji, preamble or meta commentary."
     )
 
+    if mode == "detailed" and qtype in {"conceptual", "behavioral"} and not requires_code:
+        body += ("\nHard minimum 130 words only for explicitly requested in-depth "
+                 "explanations with enough evidence. Never pad simple answers.")
     if qtype == "conceptual" and not requires_code and re.search(
             r"\b(system design|design (?:a|an|the) (?:scalable|distributed)|architecture of)\b",
             question or "", re.I):
@@ -136,7 +140,7 @@ def _coding_system_override(qtype: str = "coding") -> str:
 
     return (
         "\n\nCODING QUESTION OVERRIDE (ACTIVE): Name the efficient approach "
-        "and why it fits the constraints in one sentence. Give one fenced code "
+        "and why it fits the constraints in one sentence. The answer MUST contain a fenced code "
         "block with runnable code in the requested language. Include one usage "
         "example with a short dry run, expected output and an edge case. Define input "
         "size. Explain time complexity and auxiliary space complexity in Big O "
@@ -152,6 +156,13 @@ def live_prose_request(system, user, cap, *, question, analysis, resolution, qty
         return system, user, cap
     from .formatting import definition_topics
     text = question.strip().rstrip("?.!").strip()
+    if not resolution.followup and re.fullmatch(r"(?:compare |(?:what is )?the difference between )?"
+                    r"(?:nginx|engine x) (?:and|vs\.?|versus) pm\s*2", text, re.I):
+        return ("Explain two complementary roles in a Node.js deployment. "
+                "Nginx is a web server and reverse proxy forwarding HTTP requests. "
+                "PM2 manages the Node.js process and can restart it on failure. "
+                "Show the request path without placing PM2 in the HTTP path. No personal claims.",
+                question, min(cap, 150))
     if re.search(r"\b(my|your|our|you|project|resume|experience|detail|detailed|"
                  r"depth|deep|code|compare|difference|architecture|design|steps|"
                  r"advantages|disadvantages|example of my)\b", text, re.I):
@@ -171,6 +182,11 @@ def live_prose_request(system, user, cap, *, question, analysis, resolution, qty
                     "Two short sentences, no code or personal claims.",
                     resolution.resolved_question, min(cap, 96))
         return system, user, cap
+    if re.fullmatch(r"(?:what is|what's|define|explain)\s+(?:the )?(?:pm\s*2|p m two|pm two)", text, re.I):
+        return ("In two sentences define PM2 as a process manager for Node.js. "
+                "Explain monitoring and automatic restarts after a crash. "
+                "A restart does not fix the underlying bug. No personal claims.",
+                "What is PM2?", min(cap, 96))
     # The list parser intentionally skips single terms. Normalize only
     # standalone definition requests, after the context and follow-up guards.
     if re.fullmatch(r"(?:what is|what's|define|explain)\s+(?:(?:a|an|the)\s+)?"

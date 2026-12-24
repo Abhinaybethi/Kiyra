@@ -19,10 +19,10 @@ def mode_for(mode, question, kind, followup=False):
 
 
 def retrieval_query(question, resolution):
-    if not resolution or not resolution.followup:
+    if not getattr(resolution, "followup", False):
         return question
     resolved = resolution.resolved_question or question
-    subject = resolution.referent or resolution.topic
+    subject = getattr(resolution, "referent", "") or getattr(resolution, "topic", "")
     if subject and subject.casefold() not in resolved.casefold():
         return f"{subject} — {resolved}"
     return resolved
@@ -41,3 +41,11 @@ def grounding(analysis, context, evidence, resolution):
     if resolution.followup and not (resolution.referent or resolution.topic):
         rules.append("If the reference is ambiguous, ask one clarification question.")
     return "\n" + "\n".join(rules)
+
+
+def evidence_warnings(analysis, context, evidence):
+    """Signal missing sources separately from formatting problems."""
+    personal = analysis.project_related or analysis.intent in {"resume", "project", "behavioral"}
+    if personal and not any((part or "").strip() for part in (context, evidence)):
+        return ["No personal evidence retrieved. Verify any experience claims."]
+    return []

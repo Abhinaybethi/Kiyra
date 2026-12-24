@@ -526,9 +526,9 @@ def test_system_prompt_followup_voice_grounding_rules():
     assert "PREVIOUS CONTEXT" in system
     assert "RECENT CONVERSATION" in system
     assert "NEVER invent" in system
-    # An explicit word band must always be stated (the "150-190" target keeps
-    # the answer inside the 150-220 band the candidate is promised).
-    assert "150-190 words" in system
+    # Short mode should never inherit the detailed length budget.
+    assert "2-4 sentences" in system
+    assert "150-190 words" not in system
 
     prompt = ContextBuilder.build(
         question="Why did you choose that approach?",
@@ -583,7 +583,7 @@ def test_detailed_mode_length_rule_is_stated_where_the_model_reads_last():
 
         settings.answer_mode = "short"
         short_rules = _answer_requirements(concept)
-        assert "2-6 sentences" in short_rules
+        assert "2-4 sentences" in short_rules
         assert "150-190 words" not in short_rules
     finally:
         settings.answer_mode = original

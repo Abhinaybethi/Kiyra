@@ -2091,8 +2091,9 @@ class StealthOverlayApp:
             try:
                 async with websockets.connect(url, **connect_kwargs) as ws:
                     # Never replay queued speech from a disconnected session.
-                    self.session_tools.reset()
-                    for _ in range(self._audio_queue.qsize() if reconnecting else 0):
+                    if hasattr(self, "session_tools"):
+                        self.session_tools.reset()
+                    for _ in range(self._audio_queue.qsize() if reconnecting and hasattr(self, "_audio_queue") else 0):
                         try:
                             self._audio_queue.get_nowait()
                         except queue.Empty:
@@ -2305,8 +2306,12 @@ class StealthOverlayApp:
             # Defence in depth: the button is disabled too, but a second
             # submission must be impossible even if a click slips through.
             return
+        self.session_tools.observe("local.send", {})
         if self._send_ws_message({"type": "turn.send", "payload": {}}):
             self._set_send_enabled(False)
+        else:
+            self.session_tools.observe("error", {})
+            self._answer_notice("Send failed. Wait for reconnection and retry.")
 
     def _set_send_enabled(self, enabled: bool):
         self._can_send = bool(enabled)
@@ -2681,9 +2686,13 @@ class StealthOverlayApp:
             self._wheel_job = None
         self._wheel_remaining = 0
 
+    def _update_answer_scroll_pin(self):
+        self._answer_scroll_pinned = self.ans_canvas.yview()[1] >= 0.999
+
     def _answer_scrollbar(self, *args):
         self._stop_wheel()
         self.ans_canvas.yview(*args)
+        self.root.after_idle(self._update_answer_scroll_pin)
 
     def _scroll_answer(self, delta):
         self._stop_wheel()
@@ -2698,7 +2707,9 @@ class StealthOverlayApp:
         before = self.ans_canvas.yview()
         self.ans_canvas.yview_scroll(step, "units")
         self._wheel_remaining -= step
-        if self.ans_canvas.yview() == before:
+        after = self.ans_canvas.yview()
+        self._answer_scroll_pinned = after[1] >= 0.999
+        if after == before:
             self._wheel_remaining = 0
         elif self._wheel_remaining:
             self._wheel_job = self.root.after(12, self._wheel_tick)
@@ -3062,7 +3073,11 @@ class StealthOverlayApp:
         The Answer container is created once per generation and updated in
         place: text inserts are immediate, geometry work is batched once per
         idle pass — the container is never destroyed/recreated per chunk."""
+        request = getattr(self, "_active_request_id", None)
+
         def cb():
+            if request != getattr(self, "_active_request_id", None):
+                return
             if reset:
                 # A new answer is beginning: any pending auto-hide from a
                 # previous answer must die NOW — it must never clear a
@@ -3094,6 +3109,18 @@ class StealthOverlayApp:
                         self._perf_first_chunk_rendered = time.monotonic()
                     self._update_reading_text(txt, visible)
                     self._schedule_answer_reflow()
+                    # Flush a paused tail without moving lines on every token.
+                    if end < len(self._stream_buffer):
+                        snapshot = self._stream_buffer
+
+                        def flush_tail():
+                            if (self._assistant_state == "generating"
+                                    and request == getattr(self, "_active_request_id", None)
+                                    and snapshot == self._stream_buffer
+                                    and self._stable_answer_txt is txt and txt.winfo_exists()):
+                                self._update_reading_text(txt, self._reading_text(snapshot))
+                                self._schedule_answer_reflow()
+                        self.root.after(65, flush_tail)
             self._paint_dot(True)
 
         self._safe_after(cb)
@@ -3242,6 +3269,8 @@ class StealthOverlayApp:
                                  "message": "No answer received. Check the model and retry."})
             return
         def cb():
+            if self._is_stale_request(payload.get("request_id")):
+                return
             self._assistant_state = "ready"
             self._active_gen_question = None
             # The final event may insert generic labels retroactively. Retain

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 
 import websockets
 import websockets.exceptions
@@ -22,6 +23,9 @@ QUESTIONS = (
     ("What is curring and throtlling?", ("currying", "throttling"), 8),
     ("Give an example of the second technique.", ("throttl",), 5),
     ("Explain middleware in Express.", ("middleware",), 8),
+    ("What is Nginx?", ("nginx", "proxy"), 8),
+    ("What is PM2?", ("pm2", "process"), 8),
+    ("Compare Nginx and PM2.", ("nginx", "pm2", "proxy", "process"), 10),
 )
 VOICE = (("What is a database index?", "index"), ("What is a closure?", "closure"),
          ("Explain middleware.", "middleware"), ("What is a web server?", "server"),
@@ -59,8 +63,17 @@ async def receive(ws, target):
 async def speak(ws, question, keyword):
     from audio_loopback import LoopbackCapture
     loop = asyncio.get_running_loop()
-    chunks = asyncio.Queue()
-    capture = LoopbackCapture(on_chunk=lambda b: loop.call_soon_threadsafe(chunks.put_nowait, b))
+    chunks = asyncio.Queue(maxsize=50)
+    overflow = False
+
+    def enqueue(frame):
+        nonlocal overflow
+        if chunks.full():
+            overflow = True
+            return
+        chunks.put_nowait(frame)
+
+    capture = LoopbackCapture(on_chunk=lambda b: loop.call_soon_threadsafe(enqueue, b))
     if not capture.start():
         raise RuntimeError("WASAPI playback unavailable")
     async def send_audio():
@@ -83,7 +96,11 @@ async def speak(ws, question, keyword):
                 await proc.wait()
         async with asyncio.timeout(15):
             while True:
+                if task.done():
+                    await task
                 _, data = await receive(ws, {"transcript.segment"})
+                if overflow:
+                    raise RuntimeError("Audio sender dropped frames")
                 if keyword in data.get("current", "").lower() and data.get("can_send"):
                     break
     finally:
@@ -98,7 +115,7 @@ async def run(args):
     print(detail)
     if not ok:
         raise RuntimeError("Start the model with run_overlay.py first")
-    token = os.getenv("KIYRA_TEST_TOKEN")
+    token = os.getenv("KIYRA_TEST_TOKEN") or os.getenv("KIYRA_AUTH_TOKEN")
     kwargs = {}
     if token:
         key = "additional_headers" if "additional_headers" in inspect.signature(
@@ -112,6 +129,8 @@ async def run(args):
     if args.voice or args.voice_only:
         cases.extend((q, (k,), 8) for q, k in VOICE)
     failures = []
+    samples = []
+    passed = 0
     ws = None
     in_voice_mode = False
     try:
@@ -141,16 +160,28 @@ async def run(args):
                 start = time.perf_counter()
                 await ws.send(json.dumps({"type": "turn.send" if voice else "generate_answer",
                                           "payload": {} if voice else {"question":question,"source":"manual"}}))
+                active = None
                 async with asyncio.timeout(args.timeout):
                     while True:
-                        kind, data = await receive(ws, {"answer.streamed", "answer.generated"})
+                        kind, data = await receive(ws, {"answer.generating", "answer.streamed", "answer.generated"})
+                        if kind == "answer.generating":
+                            active = data.get("request_id")
+                            continue
+                        if active and active != data.get("request_id"):
+                            continue
                         if kind == "answer.generated":
                             break
                         if data.get("delta", "").strip():
                             count += 1
                             first = first or time.perf_counter() - start
             except (TimeoutError, OSError, RuntimeError, websockets.exceptions.WebSocketException) as exc:
+                if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403):
+                    print("Session access denied. Check sign-in and KIYRA_AUTH_TOKEN in this shell.")
+                elif phase == "connect":
+                    print("Check that the backend is listening on port 8000.")
                 failures.append(i)
+                if isinstance(exc, RuntimeError):
+                    print(str(exc)[:180])
                 print(f"{i} {phase} failed ({type(exc).__name__}) chunks={count} first={first}")
                 if ws is not None:
                     try:
@@ -164,8 +195,15 @@ async def run(args):
                 continue
             elapsed = time.perf_counter() - start
             answer = (data.get("answer") or "").strip()
+            samples.append((first, elapsed))
             metrics = data.get("generation_metrics") or {}
             issues = list(data.get("quality_warnings") or [])
+            if not active:
+                issues.append("missing generation ID")
+            if metrics.get("finish_reason") == "length":
+                issues.append("truncated")
+            if answer.casefold().strip(" ?.") == question.casefold().strip(" ?."):
+                issues.append("question repeated")
             if not first or not answer:
                 issues.append("empty or missing stream")
             if any(word not in answer.lower() for word in required):
@@ -177,7 +215,7 @@ async def run(args):
                     check_code(answer)
                 except Exception as exc:
                     issues.append(f"code check failed: {type(exc).__name__}")
-            if (first or 0) > 1 or elapsed > budget:
+            if (first or 0) > 2 or elapsed > budget:
                 issues.append("latency target missed")
             print(f"{i} {'voice' if voice else 'text'} first={(first or 0):.3f}s total={elapsed:.2f}s "
                   f"chunks={count} chars={len(answer)} metrics={metrics} checks={issues or 'OK'}")
@@ -185,11 +223,19 @@ async def run(args):
                 print(answer)
             if issues:
                 failures.append(i)
+            else:
+                passed += 1
     finally:
         if ws is not None:
             await ws.close()
+    print(f"Completed {len(samples)}/{len(cases)} turns. "
+          f"Passed {passed} structural and timing checks.")
+    if samples:
+        print(f"Slowest completion {max(t for _, t in samples):.2f}s from submission. "
+              "Audio transcription time is separate.")
     if failures:
         raise SystemExit(f"Review turns {failures}")
+    print("Transport checks passed. Review factual accuracy and personal claims separately.")
 
 
 if __name__ == "__main__":

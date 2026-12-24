@@ -11,6 +11,7 @@ present on disk so the suite stays meaningful on any machine.
 from __future__ import annotations
 
 import sys
+import shutil
 import time
 import urllib.request
 from pathlib import Path
@@ -43,6 +44,8 @@ def _skip_no_cuda():
 # TEST 1 — GPU detection (Part 2)
 # ─────────────────────────────────────────────────────────────────────────────
 def test_detect_gpu_returns_nvidia_fields():
+    if not shutil.which("nvidia-smi"):
+        pytest.skip("Live NVIDIA probe requires nvidia-smi")
     gpu = MGR.detect_gpu()
     assert gpu is not None, "nvidia-smi must be reachable (skip elsewhere)"
     assert gpu["name"]
@@ -85,8 +88,11 @@ def _mk_bins(tmp_path, cpu: bool, gpu: bool):
 
 
 def _cpu_cmd(bin_path):
-    return [str(bin_path), "-m", ls.DEFAULT_MODEL, "--port", "8080",
-            "--host", "127.0.0.1"]
+    expected = [str(bin_path), "-m", ls.DEFAULT_MODEL, "--port", "8080",
+                "--host", "127.0.0.1"]
+    if Path(ls.DEFAULT_MODEL).name.lower() == "bonsai-8b-q1_0.gguf":
+        expected += ["-c", "4096", "--alias", "bonsai-8b"]
+    return expected
 
 
 def test_cpu_command_preserves_phase3_baseline(tmp_path):
@@ -98,7 +104,7 @@ def test_cpu_command_reuses_cuda_bin_with_zero_offload_when_cpu_missing(tmp_path
     # Dedicated CPU build gone -> CPU-only inference runs on the CUDA build with
     # explicit zero GPU offload (never a missing-binary WinError 2).
     m, _, gpu_p = _mk_bins(tmp_path, cpu=False, gpu=True)
-    assert m.build_command("cpu") == _cpu_cmd(gpu_p) + ["-n-gpu-layers", "0"]
+    assert m.build_command("cpu") == _cpu_cmd(gpu_p) + ["-ngl", "0"]
 
 
 def test_gpu_command_only_adds_offload_flag():
@@ -208,3 +214,9 @@ def test_no_gpu_binary_ready_without_cudart(monkeypatch, tmp_path):
     monkeypatch.setattr(ls, "GPU_BIN", str(tmp_path / "llama-server.exe"))
     (tmp_path / "llama-server.exe").write_bytes(b"x")
     assert ls.LlamaCppServerManager.gpu_binary_ready() is False
+
+def test_parse_gpu_fields_without_hardware(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(ls.subprocess, "run", lambda *a, **k: SimpleNamespace(
+        returncode=0, stdout="NVIDIA RTX 3050, 6144, 621.24"))
+    assert MGR.detect_gpu() == dict(name="NVIDIA RTX 3050", vram_mib=6144, driver="621.24")

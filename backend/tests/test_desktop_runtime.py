@@ -40,3 +40,13 @@ def test_refuses_to_launch_without_a_loopback(monkeypatch, capsys):
     out = capsys.readouterr().err
     assert "startup refused" in out
     assert "no WASAPI loopback endpoint" in out
+
+
+def test_check_uses_audio_interpreter(monkeypatch):
+    monkeypatch.setattr(run_overlay, "select_interpreter", lambda: "audio-python")
+    monkeypatch.setattr(sys, "argv", ["run_overlay.py", "--check", "--voice"])
+    calls = []
+    monkeypatch.setattr(run_overlay.subprocess, "call",
+                        lambda cmd, **kwargs: calls.append(cmd) or 3)
+    assert run_overlay.main() == 3
+    assert calls == [["audio-python", "-u", str(ROOT / "desktop/check_live.py"), "--voice"]]
