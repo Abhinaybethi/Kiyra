@@ -2318,7 +2318,7 @@ class StealthOverlayApp:
         self._safe_after(self._apply_send_state)
 
     def _apply_send_state(self):
-        if self._listening_panel is None or not hasattr(self, "btn_send"):
+        if getattr(self, "_listening_panel", None) is None or not hasattr(self, "btn_send"):
             return
         busy = self._assistant_state == "generating"
         self.btn_send.config(
@@ -2329,6 +2329,11 @@ class StealthOverlayApp:
         self._server_state = payload.get("state") or "LISTENING"
         # Display history is separate from the text submitted on the next SEND.
         if payload.get("turn_id") and payload["turn_id"] == getattr(self, "_display_turn", None):
+            if payload.get("draft_sync"):
+                self._live_transcript = payload.get("current") or ""
+                if self._transcript_history and self._transcript_history[-1] == self._live_transcript:
+                    self._transcript_history.pop()
+                self._safe_after(self._render_live)
             self._set_send_enabled(bool(payload.get("can_send")))
             return
         if self._live_transcript.strip():
@@ -2373,6 +2378,11 @@ class StealthOverlayApp:
     def _ui_turn_submitted(self, payload: dict):
         self._turn_submitted = True
         self._live_transcript = payload.get("question") or self._live_transcript
+        if payload.get("next_turn_id"):
+            self._display_turn = payload["next_turn_id"]
+            self._transcript_history.append(self._live_transcript)
+            self._live_transcript = self._live_partial = ""
+            self._assistant_state = "generating"
         self._set_send_enabled(False)
         # A new SEND returns the selector to the latest question (§9).
         self._history_index = len(self._question_history)
@@ -2656,7 +2666,7 @@ class StealthOverlayApp:
         self._transcript_history = []
         self._live_transcript = ""
         self._live_partial = ""
-        if self._listening_mode and self._listening_active and self._assistant_state != "generating":
+        if self._listening_mode and self._listening_active:
             previous_turn = getattr(self, "_display_turn", None)
             self._display_turn = "awaiting-rearm"
             if self._send_ws_message({"type": "listening.start", "payload": {}}):
@@ -3251,6 +3261,7 @@ class StealthOverlayApp:
                 self._stream_buffer = ""
                 self._cancel_answer_auto_hide()
                 self._answer_replace_pending = False
+                self._apply_send_state()
                 self._paint_dot(False)
                 return
             self._clear_answer_area()
@@ -3273,6 +3284,8 @@ class StealthOverlayApp:
                 return
             self._assistant_state = "ready"
             self._active_gen_question = None
+            if self._listening_mode:
+                self._apply_send_state()
             # The final event may insert generic labels retroactively. Retain
             # the streamed layout only when the actual words are identical.
             final = self._reading_text(payload["answer"])

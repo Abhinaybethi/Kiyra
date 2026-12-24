@@ -93,3 +93,25 @@ class ReadingTests(unittest.TestCase):
         self.app.lbl_inference.pack.assert_called_once()
         StealthOverlayApp._answer_notice(self.app, "")
         self.app.lbl_inference.pack_forget.assert_called_once()
+
+
+class PendingDraftTests(unittest.TestCase):
+    def test_pending_visible_and_send_reenabled(self):
+        app = StealthOverlayApp.__new__(StealthOverlayApp)
+        app._safe_after = lambda callback: callback()
+        app._render_live = app._clamp_history_index = Mock()
+        app._question_history = []
+        app._transcript_history = []
+        app._listening_panel = Mock()
+        app.btn_send = Mock()
+        app._live_transcript = "First question"
+        app._ui_turn_submitted({"question": "First question", "next_turn_id": "t2"})
+        app._ui_transcript_segment({"turn_id": "t2", "current": "Next question", "can_send": True})
+        self.assertEqual(app._live_transcript, "Next question")
+        self.assertEqual(app.btn_send.config.call_args.kwargs["state"], "disabled")
+        app._ui_listening_started({"turn_id": "t2", "can_send": True})
+        app._assistant_state = "ready"
+        app._apply_send_state()
+        self.assertEqual(app.btn_send.config.call_args.kwargs["state"], "normal")
+        self.assertEqual(app._live_transcript, "Next question")
+        self.assertEqual(app._transcript_history, ["First question"])

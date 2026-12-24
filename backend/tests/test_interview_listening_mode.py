@@ -1133,3 +1133,69 @@ async def test_three_rearmed_turns_reach_desktop(monkeypatch):
         await session._answer_task
         assert tracker.clean == index, tracker.result
     assert "passed" in tracker.summary(True, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [False, True])
+async def test_collect_next_question_during_stream_requires_new_send(monkeypatch, failure):
+    from ai.provider import AIProviderError
+
+    sess = make_session()
+    await sess._start_listening()
+    first = "Explain middleware in Express."
+    second = "How does authentication work?"
+    release, streaming = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def answer():
+        yield "Middleware "
+        streaming.set()
+        await release.wait()
+        if failure and len(calls) == 1:
+            raise AIProviderError("test failure")
+        yield "processes requests."
+
+    async def complete(*args, **kwargs):
+        calls.append(1)
+        return answer()
+
+    monkeypatch.setattr(sess.provider, "complete", complete)
+    monkeypatch.setattr(session_mod, "retrieve_context_sync", lambda *a, **k: ("", {}))
+    monkeypatch.setattr(session_mod, "transcribe_with_lock", lambda *a, **k: stt_result(second))
+    sess.turn.append(first)
+    await sess._submit_turn()
+    task = sess._answer_task
+    await asyncio.wait_for(streaming.wait(), 2)
+    next_id = sess._turn_id
+    assert next_id != sess._submitted_turn_id
+    assert not sess.turn.is_paused
+    await sess._handle_utterance(make_utterance(), time.monotonic(), turn_id=next_id)
+    assert sess.turn.get_current() == second
+    await sess._submit_turn()
+    assert sess._answer_task is task and not task.done()
+    release.set()
+    await asyncio.wait_for(task, 2)
+    assert sess.turn.get_current() == second
+    assert sess._turn_id == next_id and sess.turn.can_send
+    assert sess._state == RealtimeState.READY_TO_SEND
+    assert len(calls) == 1
+    assert len(payloads(sess.ws, "turn.submitted")) == 1
+    await sess._submit_turn(turn_id=next_id)
+    await sess._answer_task
+    assert [p["question"] for p in payloads(sess.ws, "turn.submitted")] == [first, second]
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_manual_answer_leaves_next_voice_draft_intact(monkeypatch):
+    sess = make_session()
+    await sess._start_listening()
+    owner = sess._turn_id
+    monkeypatch.setattr(session_mod, "retrieve_context_sync", lambda *a, **k: ("", {}))
+    await sess._handle_text_message(json.dumps({"type": "generate_answer",
+        "payload": {"question": "Explain PM2", "source": "manual"}}))
+    await sess._append_typed_segment("Why use Nginx?")
+    await sess._answer_task
+    assert sess._turn_id == owner
+    assert sess.turn.get_current() == "Why use Nginx?"
+    assert not payloads(sess.ws, "turn.submitted")

@@ -714,7 +714,7 @@ class LiveSession:
 
         listen_ms = int(round(getattr(self, "_turn_listen_ms", 0.0) or 0.0))
         record = {
-            "turn_id": getattr(self, "_turn_id", None) or request_id or "",
+            "turn_id": (self._submitted_turn_id if self._turn_submitting else self._turn_id) or request_id or "",
             "request_id": request_id or (tracker.request_id or ""),
             "mode": "interview_listening" if self._listening_mode else "auto_detect",
             "listen_ms": listen_ms,
@@ -1176,6 +1176,7 @@ class LiveSession:
     async def _run_partial(self):
         """Transcribe the audio buffered *so far* and possibly start speculation."""
         try:
+            owner = self._turn_id
             snapshot = self._receiver.snapshot()
             if snapshot.size < settings.audio_sample_rate * 0.4:
                 return
@@ -1199,6 +1200,8 @@ class LiveSession:
             if not result.text or len(result.text.strip()) < 3:
                 return
 
+            if self._listening_mode and owner != self._turn_id:
+                return
             # Incremental transcript reaches the UI immediately (Metric C/Phase 3).
             await self.send(EventType.TRANSCRIPT_PARTIAL, {
                 "text": result.text,
@@ -2022,10 +2025,7 @@ class LiveSession:
             })
 
             # ── Continuous interview loop (Phase 5.4.1, spec 1/5/24) ──────
-            # ANSWER_READY is NOT terminal: the answer is already on screen and
-            # persisted, so the turn rotates and the mic goes live again for
-            # the next question without another START click. Only per-turn
-            # state is reset — Whisper/VAD/audio device are never reloaded.
+            # The next draft already owns the microphone. Never clear it here.
             if self._listening_mode:
                 self._set_state(RealtimeState.ANSWER_READY)
                 # _record_turn already resolved and persisted the topic; reuse
@@ -2042,19 +2042,17 @@ class LiveSession:
                     await self._send_memory_snapshot()
                 except Exception:
                     pass
-                next_turn = self._rearm_turn(listening=True)
-                self._set_state(RealtimeState.LISTENING)
-                await self.send(EventType.LISTENING_STARTED, {
-                    "listening": True,
-                    "state": RealtimeState.LISTENING.value,
-                    "turn_id": next_turn,
-                    "can_send": False,
-                    "segment_count": 0,
-                    "auto_rearm": True,
-                    "previous_answer": True,
-                })
-                print("[TURN] answer ready -> auto re-armed turn=%s "
-                      "(mic/VAD/STT untouched)" % next_turn)
+                if self._current_request_id == request_id:
+                    self._turn_submitting = False
+                    self._turn_submitted_text = None
+                    self._set_state(self._draft_state())
+                    if self._listening_active:
+                        await self.send(EventType.LISTENING_STARTED, {
+                            "listening": True, "state": self._state.value,
+                            "turn_id": self._turn_id, "can_send": self.turn.can_send,
+                            "segment_count": self.turn.segment_count,
+                            "auto_rearm": True, "previous_answer": True,
+                        })
 
         except asyncio.CancelledError:
             try:
@@ -2066,7 +2064,7 @@ class LiveSession:
                 pass
             # A cancelled turn stays usable and the mic keeps running
             # (Phase 5.4.1 §1: CANCELLED -> LISTENING).
-            if self._listening_mode:
+            if self._listening_mode and self._current_request_id == request_id:
                 self._recover_after_failed_generation()
                 await self.send(EventType.LISTENING_STARTED, {
                     "listening": self._listening_active,
@@ -2117,6 +2115,14 @@ class LiveSession:
             if self._current_request_id == request_id:
                 self._answer_task = None
                 self._current_request_id = None
+                if (self._listening_mode and self._listening_active and self.turn.can_send
+                        and getattr(self, "_retry_draft_id", None) == self._turn_id):
+                    self._retry_draft_id = None
+                    await self.send(EventType.LISTENING_STARTED, {
+                        "turn_id": self._turn_id, "listening": True,
+                        "state": self._state.value, "can_send": True,
+                        "current": self.turn.get_current(), "draft_sync": True,
+                    })
                 # In listening mode the turn owns its terminal state
                 # (ANSWER_READY / CANCELLED / ERROR) so the user can see why
                 # it ended and SEND again. Only auto-detect mode resumes.
@@ -2542,15 +2548,13 @@ class LiveSession:
     def _rearm_turn(self, *, listening: bool = True) -> str:
         """Rotate to a fresh turn WITHOUT touching the mic, VAD or STT model.
 
-        Called after an answer completes so the interviewer can speak again
-        immediately (Phase 5.4.1 §5-§6). Resets only per-turn state:
+        Used on explicit Start or Clear. Resets only per-turn state:
         transcript buffer, VAD utterance segmentation, segment counter, SEND
         availability. The audio device, VAD and Whisper model are untouched —
         a reload here would cost seconds and drop the start of the question.
         """
         self._next_turn_id()
-        self.turn.clear()          # fresh, open buffer (clear() un-pauses)
-        self._turn_submitting = False
+        self.turn.clear()          # Clear does not release the outstanding SEND guard.
         self._turn_submitted_text = None
         self._turn_listen_ms = 0.0
         self._listening_active = bool(listening)
@@ -2703,13 +2707,23 @@ class LiveSession:
         self._turn_submitted_text = question
         # Ownership of the turn being submitted — recorded before the id
         # rotates at re-arm so history keeps the right turn_id.
-        self._submitted_turn_id = self._turn_id or ""
+        self._submitted_turn_id = self._turn_id or self._next_turn_id()
+        submitted_count = self.turn.segment_count
+        # Rotate immediately after the final flush. The answer owns the immutable
+        # question string. Audio and typed segments now own a separate draft.
+        # Do not reset the receiver: new speech may already be in progress.
+        self._draft_id_at_send = self._next_turn_id()
+        self.turn.clear()
+        self._last_partial_speech = 0.0
+        self._turn_start_ts = time.monotonic()
+        self._listening_active = True
         self._set_state(RealtimeState.GENERATING)
         await self.send(EventType.TURN_SUBMITTED, {
             "turn_id": self._submitted_turn_id,
             "question": question,
             "char_count": len(question),
-            "segment_count": self.turn.segment_count,
+            "segment_count": submitted_count,
+            "next_turn_id": self._draft_id_at_send,
             "listen_ms": int(self._turn_listen_ms),
         })
         print(f'[TURN] submitted chars={len(question)} q="{question[:140]}"')
@@ -2828,16 +2842,25 @@ class LiveSession:
         hist.append(entry)
         return entry
 
-    def _recover_after_failed_generation(self):
-        """§19: keep the previous answer, release the turn, stay usable.
+    def _draft_state(self):
+        if not self._listening_active:
+            return RealtimeState.IDLE
+        return RealtimeState.READY_TO_SEND if self.turn.can_send else RealtimeState.LISTENING
 
-        The failed question's transcript is preserved so SEND can retry, and
-        the mic stays live so the candidate can keep talking.
-        """
+    def _recover_after_failed_generation(self):
+        """A new draft takes priority over restoring a failed submission."""
+        task = getattr(self, "_utterance_task", None)
+        if (self._turn_submitted_text and self._listening_active
+                and self._turn_id == getattr(self, "_draft_id_at_send", None)
+                and not self.turn.get_current() and not getattr(self, "_seg_seq", 0)
+                and not getattr(self._receiver, "is_voiced", False)
+                and not getattr(self._receiver, "speech_seconds", 0)
+                and (task is None or task.done())):
+            self.turn.append(self._turn_submitted_text)
+            self._retry_draft_id = self._turn_id
         self._turn_submitting = False
-        self.turn.resume() if self.turn.is_paused else None
-        self._set_state(RealtimeState.READY_TO_SEND if self.turn.can_send
-                        else RealtimeState.LISTENING)
+        self._turn_submitted_text = None
+        self._set_state(self._draft_state())
 
     async def _trigger_question(self, question: str, confidence: float, segment_id: int,
                                 note: str = "", source: str = ""):
