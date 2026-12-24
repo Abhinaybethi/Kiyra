@@ -1204,6 +1204,7 @@ class LiveSession:
                 return
             # Incremental transcript reaches the UI immediately (Metric C/Phase 3).
             await self.send(EventType.TRANSCRIPT_PARTIAL, {
+                "turn_id": owner,
                 "text": result.text,
                 "partial": True,
                 "stt_ms": int(stt_ms),

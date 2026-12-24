@@ -597,6 +597,7 @@ class StealthOverlayApp:
         self._listening_mode = False
         self._listening_active = False
         self._server_state = "IDLE"
+        self._pending_send = None
         self._can_send = False
         self._transcript_history = []
         self._live_transcript = ""
@@ -2306,10 +2307,17 @@ class StealthOverlayApp:
             # Defence in depth: the button is disabled too, but a second
             # submission must be impossible even if a click slips through.
             return
+        draft = getattr(self, "_display_turn", None)
+        if draft == "awaiting-rearm" or getattr(self, "_pending_send", None):
+            return
+        # A final speech segment may arrive before the submission acknowledgement.
+        self._pending_send = draft or True
+        self._set_send_enabled(False)
         self.session_tools.observe("local.send", {})
-        if self._send_ws_message({"type": "turn.send", "payload": {}}):
-            self._set_send_enabled(False)
-        else:
+        payload = {"turn_id": draft} if draft else {}
+        if not self._send_ws_message({"type": "turn.send", "payload": payload}):
+            self._pending_send = None
+            self._set_send_enabled(True)
             self.session_tools.observe("error", {})
             self._answer_notice("Send failed. Wait for reconnection and retry.")
 
@@ -2320,7 +2328,7 @@ class StealthOverlayApp:
     def _apply_send_state(self):
         if getattr(self, "_listening_panel", None) is None or not hasattr(self, "btn_send"):
             return
-        busy = self._assistant_state == "generating"
+        busy = self._assistant_state == "generating" or getattr(self, "_pending_send", None)
         self.btn_send.config(
             state=tk.NORMAL if (self._can_send and not busy) else tk.DISABLED)
 
@@ -2340,6 +2348,7 @@ class StealthOverlayApp:
             self._transcript_history.append(self._live_transcript.strip())
         self._live_transcript = ""
         self._live_partial = ""
+        self._pending_send = None
         self._display_turn = payload.get("turn_id")
         self._turn_submitted = False
         self._set_send_enabled(False)
@@ -2356,7 +2365,8 @@ class StealthOverlayApp:
         self._safe_after(self._render_live)
 
     def _ui_transcript_partial(self, payload: dict):
-        if getattr(self, "_display_turn", None) == "awaiting-rearm":
+        draft = getattr(self, "_display_turn", None)
+        if draft == "awaiting-rearm" or (draft and payload.get("turn_id") and payload["turn_id"] != draft):
             return
         self._live_partial = payload.get("text") or payload.get("partial") or ""
         self._safe_after(self._render_live)
@@ -2376,6 +2386,7 @@ class StealthOverlayApp:
         self._safe_after(self._render_live)
 
     def _ui_turn_submitted(self, payload: dict):
+        self._pending_send = None
         self._turn_submitted = True
         self._live_transcript = payload.get("question") or self._live_transcript
         if payload.get("next_turn_id"):
@@ -2391,6 +2402,7 @@ class StealthOverlayApp:
         self._safe_after(self._render_live)
 
     def _ui_turn_error(self, payload: dict):
+        self._pending_send = None
         code = payload.get("code") or ""
         if code in ("answer_generation_failed", "provider_unavailable"):
             if self._is_stale_request(payload.get("request_id")):

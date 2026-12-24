@@ -115,3 +115,26 @@ class PendingDraftTests(unittest.TestCase):
         self.assertEqual(app.btn_send.config.call_args.kwargs["state"], "normal")
         self.assertEqual(app._live_transcript, "Next question")
         self.assertEqual(app._transcript_history, ["First question"])
+
+    def test_send_locked_through_final_segment_and_retry(self):
+        app = StealthOverlayApp.__new__(StealthOverlayApp)
+        app._listening_mode = app._can_send = True
+        app._assistant_state = "ready"
+        app._display_turn = "t2"
+        app._safe_after = lambda callback: callback()
+        app._render_live = app._answer_notice = Mock()
+        app.session_tools = Mock()
+        app._send_ws_message = Mock(side_effect=[False, True])
+        app._live_partial = "new"
+        app._ui_transcript_partial({"turn_id": "t1", "text": "old"})
+        self.assertEqual(app._live_partial, "new")
+        app._send_turn()
+        self.assertTrue(app._can_send)
+        app._send_turn()
+        app._ui_transcript_segment({"turn_id": "t2", "current": "More words", "can_send": True})
+        app._send_turn()
+        self.assertEqual(app._send_ws_message.call_count, 2)
+        self.assertEqual(app._send_ws_message.call_args.args[0],
+                         {"type": "turn.send", "payload": {"turn_id": "t2"}})
+        app._ui_turn_error({"code": "too_short"})
+        self.assertIsNone(app._pending_send)
