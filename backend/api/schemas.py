@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Optional, Any
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class OKResponse(BaseModel):
@@ -240,6 +240,7 @@ class SettingUpdate(BaseModel):
 
 
 class AnswerSuggestionRequest(BaseModel):
+    interview_brief: str = Field(default="", max_length=800)
     question: str
     question_type: str = "unknown"
     session_id: Optional[int] = None

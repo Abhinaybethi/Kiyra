@@ -332,7 +332,8 @@ class StealthOverlayApp:
                  listening_mode: bool = True,
                  auto_start_listening: bool = True,
                  auth_token: Optional[str] = None,
-                dev_bypass: bool = False):
+                 dev_bypass: bool = False, interview_brief: str = ""):
+        self.interview_brief = interview_brief.strip()
         self.root = root
         root.option_add("*Cursor", "arrow", "interactive")
         root.configure(cursor="arrow")
@@ -2100,6 +2101,10 @@ class StealthOverlayApp:
                         except queue.Empty:
                             break
                         self._ws_audio_dropped += 1
+                    # Restore focus before enabling audio or questions on every connection.
+                    if getattr(self, "interview_brief", ""):
+                        await ws.send(json.dumps({"type": "interview.focus",
+                                                 "payload": {"brief": self.interview_brief}}))
                     self.websocket = ws
                     self.ws_connected = True
                     self._ui_set_status("Connected ✓", ok=True)
@@ -3564,6 +3569,7 @@ class StealthOverlayApp:
         """Manual ask fallback: POST /api/interviews/suggest-answer."""
         import urllib.request as _ur
         payload = json.dumps({"question": q, "question_type": "unknown",
+                              "interview_brief": getattr(self, "interview_brief", ""),
                               "session_id": self.session_id}).encode()
         req = _ur.Request(
             f"{self.api_url}/api/interviews/suggest-answer", data=payload,
@@ -3944,6 +3950,7 @@ def main(argv=None):
         listening_mode=opts["listening_mode"],
         auto_start_listening=opts["auto_start_listening"],
         auth_token=auth_token,
+        interview_brief=setup.get("interview_brief", ""),
         dev_bypass=bool(setup.get("dev_bypass")))
     if opts.get("start_hidden"):
         # Collapse into the 56x56 bubble right after the window paints, so the

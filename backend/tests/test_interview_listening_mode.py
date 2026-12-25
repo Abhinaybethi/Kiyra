@@ -1199,3 +1199,27 @@ async def test_manual_answer_leaves_next_voice_draft_intact(monkeypatch):
     assert sess._turn_id == owner
     assert sess.turn.get_current() == "Why use Nginx?"
     assert not payloads(sess.ws, "turn.submitted")
+
+
+@pytest.mark.asyncio
+async def test_focus_is_session_local_and_reaches_each_prompt(monkeypatch):
+    calls = []
+
+    class RecordingProvider(FakeProvider):
+        async def complete(self, messages, **kwargs):
+            calls.append(messages[-1]["content"])
+            return await super().complete(messages, **kwargs)
+
+    sess = make_session(provider=RecordingProvider())
+    monkeypatch.setattr(session_mod, "retrieve_context_sync",
+                        lambda *a, **k: ("", {"embed_ms": 1.0, "search_ms": 1.0}))
+    brief = "Full-stack round with Express and MySQL"
+    await sess._handle_text_message(json.dumps(
+        {"type": "interview.focus", "payload": {"brief": brief}}))
+    for question in ("Explain middleware", "What is a database index?"):
+        await sess._handle_text_message(json.dumps(
+            {"type": "turn.send", "payload": {"text": question}}))
+        await asyncio.wait_for(sess._answer_task, timeout=5)
+        assert calls[-1].count(brief) == 1
+    assert len(calls) == 2
+    assert not getattr(make_session(), "_interview_brief", "")

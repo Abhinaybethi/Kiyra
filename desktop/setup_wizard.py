@@ -4,7 +4,8 @@ Shown *before* the main overlay window:
 
   1. Sign in        — email one-time code (full name + phone on first signup)
   2. Job description — pick a saved one or add a new one, then activate it
-  3. Instructions   — how to drive the overlay, then "Start Kiyra"
+  3. Interview focus — optional session notes
+  4. Instructions   — how to drive the overlay, then "Start Kiyra"
 
 The wizard is plain Tkinter (stdlib only) so it works before any other part of
 the app is alive. Network calls use ``urllib`` and are best-effort: if the
@@ -61,7 +62,7 @@ def _fs(size) -> int:
 WIZARD_WIDTH = 780
 WIZARD_HEIGHT = 720
 
-_STEP_NAMES = ("Sign in", "Job description", "Instructions")
+_STEP_NAMES = ("Sign in", "Job description", "Focus", "Instructions")
 
 
 # ── Environment helpers ─────────────────────────────────────────────────────
@@ -148,7 +149,7 @@ def _api_error(exc: Exception) -> str:
 # ── Wizard ──────────────────────────────────────────────────────────────────
 
 class SetupWizard:
-    """Three-step pre-flight: sign in → job description → instructions."""
+    """Setup: sign in → job description → focus → instructions."""
 
     def __init__(self, root: tk.Tk, api_url: str, *,
                  offscreen: Optional[bool] = None):
@@ -278,6 +279,7 @@ class SetupWizard:
         self.pages = [
             self._build_login(body),
             self._build_jd(body),
+            self._build_focus(body),
             self._build_instructions(body),
         ]
         for page in self.pages:
@@ -502,6 +504,53 @@ class SetupWizard:
         self.txt_jd.config(yscrollcommand=sb2.set)
         return page
 
+    def _build_focus(self, parent):
+        page = tk.Frame(parent, bg=PANEL)
+        inner = tk.Frame(page, bg=PANEL)
+        inner.pack(fill="both", expand=True, padx=36, pady=22)
+        tk.Label(inner, text="Interview focus", bg=PANEL, fg=PRIMARY,
+                 font=(FONT, _fs(18), "bold")).pack(anchor="w")
+        tk.Label(inner, text="Optional · Add the role, round, stack and examples for this session. "
+                 "Your saved résumé and job description stay unchanged.",
+                 wraplength=540, justify="left", bg=PANEL, fg=SECONDARY,
+                 font=(FONT, _fs(10))).pack(anchor="w", pady=(4, 12))
+        bar = tk.Frame(inner, bg=PANEL)
+        bar.pack(fill="x", pady=(0, 8))
+        self._button(bar, "Full-stack example", self._fill_focus, pady=4).pack(side="left")
+        self.focus_count = tk.Label(bar, text="0 / 800", bg=PANEL, fg=SECONDARY)
+        self.focus_count.pack(side="right")
+        box = tk.Frame(inner, bg=PANEL)
+        box.pack(fill="both", expand=True)
+        self.txt_focus = tk.Text(box, bg=CARD, fg=PRIMARY, insertbackground=PRIMARY,
+                                 wrap="word", height=5, width=30, undo=True,
+                                 font=(FONT, _fs(10)), padx=10, pady=8, relief="flat")
+        scroll = tk.Scrollbar(box, command=self.txt_focus.yview)
+        scroll.pack(side="right", fill="y")
+        self.txt_focus.config(yscrollcommand=scroll.set)
+        self.txt_focus.pack(fill="both", expand=True)
+        self.txt_focus.bind("<<Modified>>", self._count_focus)
+        return page
+
+    def _focus(self):
+        return self.txt_focus.get("1.0", "end-1c").strip()
+
+    def _count_focus(self, event):
+        if self.txt_focus.edit_modified():
+            self.txt_focus.edit_modified(False)
+            n = len(self._focus())
+            self.focus_count.config(text=f"{n} / 800", fg=DANGER if n > 800 else SECONDARY)
+
+    def _fill_focus(self):
+        if not self._focus():
+            self.txt_focus.insert("1.0", "Role: Junior full-stack developer\n"
+                "Round: Technical discussion and project walkthrough\n"
+                "Stack: React, Node.js, Express, MySQL\n"
+                "Topics: REST APIs, authentication, transactions, deployment\n"
+                "Example: Trace an expense from the form to the database.")
+        else:
+            self.status.config(text="Clear notes first to load the example.")
+        self.txt_focus.focus_set()
+
     def _build_instructions(self, parent):
         page = tk.Frame(parent, bg=PANEL)
         inner = tk.Frame(page, bg=PANEL)
@@ -567,7 +616,7 @@ class SetupWizard:
                     self.ent_email.focus_set()
             except Exception:
                 pass
-        elif index == 1:
+        elif index in (1, 2):
             self.btn_next.config(state="normal")
             self.btn_next.config(text="Continue")
         else:
@@ -587,6 +636,11 @@ class SetupWizard:
         elif self._page == 1:
             if self._save_jd():
                 self._show(2)
+        elif self._page == 2:
+            if len(self._focus()) > 800:
+                self.status.config(text="Keep the brief within 800 characters.")
+                return
+            self._show(3)
         else:
             self._finish()
 
@@ -1089,6 +1143,7 @@ class SetupWizard:
 
     def _finish(self):
         self.result = {
+            "interview_brief": self._focus(),
             "username": self.username,
             "job_description_id": self.job_description_id,
             "account": self.account,

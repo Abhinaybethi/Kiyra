@@ -412,7 +412,7 @@ def test_continue_is_blocked_until_signed_in(wizard):
     assert "sign in" in wizard.login_error.cget("text").lower()
 
 
-def test_three_step_navigation_and_finish(wizard):
+def test_four_step_navigation_and_finish(wizard):
     _signed_in(wizard)
 
     assert wizard._page == 0
@@ -420,11 +420,19 @@ def test_three_step_navigation_and_finish(wizard):
     assert wizard._page == 1
 
     wizard.jd_mode.set("none")
-    wizard._next()                      # job description -> instructions
+    wizard._next()                      # job description -> focus
     assert wizard._page == 2
+    wizard.txt_focus.insert("1.0", "x" * 801)
+    wizard._next()
+    assert wizard._page == 2
+    wizard.txt_focus.delete("1.0", "end")
+    wizard._fill_focus()
+    wizard._next()
+    assert wizard._page == 3
     assert wizard.btn_next.cget("text") == "Start Kiyra"
 
     wizard._finish()
+    assert "Node.js" in wizard.result["interview_brief"]
     assert wizard.result["username"] == NAME
     assert wizard.result["job_description_id"] is None
     assert wizard.result["account"]["email"] == EMAIL
