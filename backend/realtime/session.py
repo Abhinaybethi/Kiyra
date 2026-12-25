@@ -73,6 +73,7 @@ from realtime.formatting import answer_issues, live_answer, plain_answer, trim_d
 from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
+from realtime.mern import developer_prompt
 from realtime.interview_brief import clean_brief, with_brief
 from realtime.prompts import live_prose_request, realtime_system, qtype_for_question
 from realtime.transcription import final_stt_busy, transcribe_with_lock
@@ -1857,6 +1858,8 @@ class LiveSession:
             if note:
                 user_prompt = f"{user_prompt}\n\n{note}"
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
+            system = developer_prompt(system, resolution.resolved_question or question,
+                                      qtype, analysis.requires_code)
             system += grounding(analysis, context, project_evidence, resolution)
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
@@ -2286,6 +2289,8 @@ class LiveSession:
                 system, user_prompt, per_type_max, question=question,
                 analysis=analysis, resolution=resolution, qtype=qtype)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
+            system = developer_prompt(system, resolution.resolved_question or question,
+                                      qtype, analysis.requires_code)
             system += grounding(analysis, context, project_evidence, resolution)
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)

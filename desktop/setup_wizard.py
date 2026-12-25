@@ -516,7 +516,7 @@ class SetupWizard:
                  font=(FONT, _fs(10))).pack(anchor="w", pady=(4, 12))
         bar = tk.Frame(inner, bg=PANEL)
         bar.pack(fill="x", pady=(0, 8))
-        self._button(bar, "Full-stack example", self._fill_focus, pady=4).pack(side="left")
+        self._button(bar, "MERN example", self._fill_focus, pady=4).pack(side="left")
         self.focus_count = tk.Label(bar, text="0 / 800", bg=PANEL, fg=SECONDARY)
         self.focus_count.pack(side="right")
         box = tk.Frame(inner, bg=PANEL)
@@ -544,9 +544,9 @@ class SetupWizard:
         if not self._focus():
             self.txt_focus.insert("1.0", "Role: Junior full-stack developer\n"
                 "Round: Technical discussion and project walkthrough\n"
-                "Stack: React, Node.js, Express, MySQL\n"
-                "Topics: REST APIs, authentication, transactions, deployment\n"
-                "Example: Trace an expense from the form to the database.")
+                "Stack: MERN (MongoDB, Express, React, Node.js)\n"
+                "Topics: Mongoose, React hooks, REST APIs, authentication, event loop\n"
+                "Example: Trace an expense from the form to the database.\nOnly use Sequelize for SQL questions.")
         else:
             self.status.config(text="Clear notes first to load the example.")
         self.txt_focus.focus_set()

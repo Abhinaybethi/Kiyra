@@ -117,10 +117,9 @@ class Settings(BaseSettings):
     # Override with TRANSCRIPTION_INITIAL_PROMPT (no KIYRA_ prefix — this
     # Settings class sets no env_prefix).
     transcription_initial_prompt: str = (
-        "Kiyra, an interview copilot. FastAPI, Next.js, TypeScript, Python, "
-        "WebSocket, Whisper, Ollama, PostgreSQL, SQLAlchemy, Alembic, "
-        "Tkinter, RAG, embeddings, asyncio, uvicorn, pytest, Docker, "
-        "Kubernetes, Redis, Celery, machine learning"
+        "Kiyra, MERN stack, MongoDB, Mongoose, Express.js, React, Node.js, "
+        "JavaScript, useEffect, useState, JWT, Sequelize, hasOne, belongsTo, "
+        "hasMany, MySQL, TypeScript, WebSocket, FastAPI, Python"
     )
     # Append the candidate's own project and skill names from the database so
     # the hint matches the vocabulary of the interview actually being taken.

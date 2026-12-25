@@ -45,8 +45,8 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(self.body.strip(), "Nginx is a web")
         self.stream("ver. It proxies requests.")
         self.app._ui_update_answer({"answer": "Definition\nNginx is a web server.\n\nWorking Mechanism\nIt proxies requests."})
-        self.assertEqual(self.body, "Nginx is a web server. It proxies requests.")
-        self.assertEqual(self.app._stable_answer_txt.delete.call_count, 1)
+        self.assertEqual(self.body, "Definition\nNginx is a web server.\n\nWorking Mechanism\nIt proxies requests.")
+        self.assertEqual(self.app._stable_answer_txt.delete.call_count, 2)
         self.app.ans_canvas.yview_moveto.assert_called_once_with(0)
 
     def test_paused_tail_and_stale_callback(self):

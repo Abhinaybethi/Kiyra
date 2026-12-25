@@ -198,8 +198,8 @@ def live_prose_request(system, user, cap, *, question, analysis, resolution, qty
                 "What is Nginx?", min(cap, 96))
     if (re.fullmatch(r"(?:what is|what's|define|explain) [\w.+#-]+(?: [\w.+#-]+){0,4}", text, re.I)
             and not re.search(r"\b(and|or|how|why|when|vs|versus|with|between)\b", text, re.I)):
-        return ("Define the term directly in one short sentence. Then explain how it works "
-                "with one practical detail in a second sentence. At most 40 words. "
+        return ("Define the term directly in one short sentence. On a new line explain how it works. "
+                "On the next line give one concrete example. At most 50 words. "
                 "Plain prose only. No code, headings, personal claims or question echo.",
                 question, min(cap, 96))
     return system, user, cap

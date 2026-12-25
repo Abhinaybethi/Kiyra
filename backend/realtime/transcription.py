@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from config import settings
+from realtime.mern import spoken_terms
 
 
 @dataclass
@@ -283,7 +284,7 @@ def transcribe_audio_bytes(
     latency_ms = int((time.monotonic() - started) * 1000)
 
     result = TranscriptionResult(
-        text=" ".join(text_parts).strip(),
+        text=spoken_terms(" ".join(text_parts).strip()),
         language=getattr(info, "language", "en"),
         duration=duration,
         segments=segment_list,

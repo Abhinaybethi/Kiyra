@@ -199,6 +199,8 @@ def live_answer(text: str, question: str, qtype: str, requires_code: bool) -> st
     topics = definition_topics(question) if qtype == "conceptual" else []
     if topics:
         return topic_answer(text, topics)
+    if qtype == "conceptual":
+        text = re.sub(r"(?<!\b[A-Z]\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[ \t]+(?=[A-Z])", "\n", text)
     if re.match(r"^(Definition|Answer|Overview|Summary|Approach):?\s*\n", text):
         return text
     if qtype == "behavioral" or re.search(r"\b(your|yourself|you built)\b", question, re.I):

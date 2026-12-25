@@ -3324,15 +3324,8 @@ class StealthOverlayApp:
             self._active_gen_question = None
             if self._listening_mode:
                 self._apply_send_state()
-            # The final event may insert generic labels retroactively. Retain
-            # the streamed layout only when the actual words are identical.
+            # Preserve server sentence boundaries even when the same words streamed inline.
             final = self._reading_text(payload["answer"])
-            streamed = self._reading_text(self._stream_buffer)
-            if self._perf_first_chunk_rendered is not None and streamed and final != streamed:
-                prose = re.sub(r"(?im)^(?:Definition|Working Mechanism|Explanation|Details)[ \t]*\r?\n",
-                               "", final)
-                if prose != final and prose.split() == streamed.split() and "```" not in final and "~~~" not in final:
-                    final = streamed
             payload_for_display = dict(payload, answer=final)
             self._stream_buffer = final
             warnings = payload.get("quality_warnings") or []
