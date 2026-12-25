@@ -115,7 +115,7 @@ def _wheel_units(event) -> int:
 # widgets (like this combobox) are what make a shrunken panel clip; keeping the
 # preset -> chars map here lets set_panel_size re-fit instead of letting the
 # requested width go stale when the window gets smaller.
-AUDIO_COMBO_CHARS = {"compact": 16, "normal": 26, "large": 34}
+AUDIO_COMBO_CHARS = {"compact": 12, "normal": 26, "large": 34}
 
 
 def _fs(size) -> int:
@@ -262,6 +262,7 @@ except Exception:
 # deliberately no sounddevice/microphone import in this module.
 from session_tools import SessionTools
 from audio_loopback import (
+    CHUNK_SECONDS,
     MONITOR_INTERVAL_SECONDS,
     LoopbackCapture,
     WASAPIDeviceMonitor,
@@ -332,7 +333,8 @@ class StealthOverlayApp:
                  listening_mode: bool = True,
                  auto_start_listening: bool = True,
                  auth_token: Optional[str] = None,
-                dev_bypass: bool = False):
+                 dev_bypass: bool = False, interview_brief: str = ""):
+        self.interview_brief = interview_brief.strip()
         self.root = root
         root.option_add("*Cursor", "arrow", "interactive")
         root.configure(cursor="arrow")
@@ -362,7 +364,7 @@ class StealthOverlayApp:
 
         # Audio params
         self.target_sr = 16000
-        self.chunk_seconds = 0.25  # 250ms frames — bounded real-time chunking
+        self.chunk_seconds = CHUNK_SECONDS
 
         # Bounded per-device ingestion queues (drop oldest, never block callback)
         self._device_queue_size = 64
@@ -597,6 +599,7 @@ class StealthOverlayApp:
         self._listening_mode = False
         self._listening_active = False
         self._server_state = "IDLE"
+        self._pending_send = None
         self._can_send = False
         self._transcript_history = []
         self._live_transcript = ""
@@ -896,7 +899,8 @@ class StealthOverlayApp:
         )
         self.entry_manual.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8, ipady=8)
         self.entry_manual.insert(0, ASK_PLACEHOLDER)
-        self.entry_manual.bind("<Return>", lambda e: self.send_manual_question())
+        for key in ("<Return>", "<KP_Enter>"):
+            self.root.bind(key, self._on_question_enter, add="+")
         self.entry_manual.bind("<FocusIn>", self._entry_focus_in)
 
         self.btn_clear_manual = self._btn(manual, "✕", self.clear_inputs,
@@ -1440,8 +1444,7 @@ class StealthOverlayApp:
         def show():
             # Preview the OCR text without replacing the pending voice turn.
             self._switch_tab(False)
-            self._set_live_text("\n".join(filter(None, [*self._transcript_history,
-                                                        self._live_transcript, question])))
+            self._set_live_text("\n".join(filter(None, [self._live_transcript, question])))
 
         self._safe_after(show)
         self._submit_question(
@@ -2099,6 +2102,10 @@ class StealthOverlayApp:
                         except queue.Empty:
                             break
                         self._ws_audio_dropped += 1
+                    # Restore focus before enabling audio or questions on every connection.
+                    if getattr(self, "interview_brief", ""):
+                        await ws.send(json.dumps({"type": "interview.focus",
+                                                 "payload": {"brief": self.interview_brief}}))
                     self.websocket = ws
                     self.ws_connected = True
                     self._ui_set_status("Connected ✓", ok=True)
@@ -2298,18 +2305,36 @@ class StealthOverlayApp:
             {"type": "listening.stop" if self._listening_active
              else "listening.start", "payload": {}})
 
+    def _on_question_enter(self, event):
+        if event.widget is self.entry_manual and self.entry_manual.get().strip() not in ("", ASK_PLACEHOLDER):
+            if self._assistant_state != "generating" and not self._pending_send:
+                self.send_manual_question()
+                self.entry_manual.delete(0, tk.END)
+            return "break"
+        self._send_turn()
+        return "break"
+
     def _send_turn(self):
         """SEND is the only thing that submits a question in this mode."""
         if not self._listening_mode:
             return
-        if self._assistant_state == "generating" or not self._can_send:
+        # Enter can ask the server to finalize speech before the first segment.
+        partial = getattr(self, "_live_partial", "") or ""
+        if self._assistant_state == "generating" or not (self._can_send or partial.strip()):
             # Defence in depth: the button is disabled too, but a second
             # submission must be impossible even if a click slips through.
             return
+        draft = getattr(self, "_display_turn", None)
+        if draft == "awaiting-rearm" or getattr(self, "_pending_send", None):
+            return
+        # A final speech segment may arrive before the submission acknowledgement.
+        self._pending_send = draft or True
+        self._render_live()
         self.session_tools.observe("local.send", {})
-        if self._send_ws_message({"type": "turn.send", "payload": {}}):
-            self._set_send_enabled(False)
-        else:
+        payload = {"turn_id": draft} if draft else {}
+        if not self._send_ws_message({"type": "turn.send", "payload": payload}):
+            self._pending_send = None
+            self._render_live()
             self.session_tools.observe("error", {})
             self._answer_notice("Send failed. Wait for reconnection and retry.")
 
@@ -2318,9 +2343,9 @@ class StealthOverlayApp:
         self._safe_after(self._apply_send_state)
 
     def _apply_send_state(self):
-        if self._listening_panel is None or not hasattr(self, "btn_send"):
+        if getattr(self, "_listening_panel", None) is None or not hasattr(self, "btn_send"):
             return
-        busy = self._assistant_state == "generating"
+        busy = self._assistant_state == "generating" or getattr(self, "_pending_send", None)
         self.btn_send.config(
             state=tk.NORMAL if (self._can_send and not busy) else tk.DISABLED)
 
@@ -2329,12 +2354,18 @@ class StealthOverlayApp:
         self._server_state = payload.get("state") or "LISTENING"
         # Display history is separate from the text submitted on the next SEND.
         if payload.get("turn_id") and payload["turn_id"] == getattr(self, "_display_turn", None):
+            if payload.get("draft_sync"):
+                self._live_transcript = payload.get("current") or ""
+                if self._transcript_history and self._transcript_history[-1] == self._live_transcript:
+                    self._transcript_history.pop()
+                self._safe_after(self._render_live)
             self._set_send_enabled(bool(payload.get("can_send")))
             return
         if self._live_transcript.strip():
             self._transcript_history.append(self._live_transcript.strip())
         self._live_transcript = ""
         self._live_partial = ""
+        self._pending_send = None
         self._display_turn = payload.get("turn_id")
         self._turn_submitted = False
         self._set_send_enabled(False)
@@ -2351,7 +2382,8 @@ class StealthOverlayApp:
         self._safe_after(self._render_live)
 
     def _ui_transcript_partial(self, payload: dict):
-        if getattr(self, "_display_turn", None) == "awaiting-rearm":
+        draft = getattr(self, "_display_turn", None)
+        if draft == "awaiting-rearm" or (draft and payload.get("turn_id") and payload["turn_id"] != draft):
             return
         self._live_partial = payload.get("text") or payload.get("partial") or ""
         self._safe_after(self._render_live)
@@ -2371,8 +2403,14 @@ class StealthOverlayApp:
         self._safe_after(self._render_live)
 
     def _ui_turn_submitted(self, payload: dict):
+        self._pending_send = None
         self._turn_submitted = True
         self._live_transcript = payload.get("question") or self._live_transcript
+        if payload.get("next_turn_id"):
+            self._display_turn = payload["next_turn_id"]
+            self._transcript_history.append(self._live_transcript)
+            self._live_transcript = self._live_partial = ""
+            self._assistant_state = "generating"
         self._set_send_enabled(False)
         # A new SEND returns the selector to the latest question (§9).
         self._history_index = len(self._question_history)
@@ -2381,6 +2419,8 @@ class StealthOverlayApp:
         self._safe_after(self._render_live)
 
     def _ui_turn_error(self, payload: dict):
+        self._pending_send = None
+        self._safe_after(self._render_live)
         code = payload.get("code") or ""
         if code in ("answer_generation_failed", "provider_unavailable"):
             if self._is_stale_request(payload.get("request_id")):
@@ -2522,10 +2562,12 @@ class StealthOverlayApp:
         if self._listening_panel is None or not hasattr(self, "txt_live"):
             return
         try:
-            body = "\n".join([*self._transcript_history, self._live_transcript or ""]).strip()
+            # Keep the draft intact for a rejected Send, but clear its display now.
+            pending = getattr(self, "_pending_send", None)
+            body = "" if pending else (self._live_transcript or "").strip()
             self.txt_live.config(state=tk.NORMAL)
             self.txt_live.delete("1.0", tk.END)
-            if self._live_partial and self._listening_active:
+            if not pending and self._live_partial and self._listening_active:
                 body = (body + " " + self._live_partial).strip()
                 self.txt_live.insert("1.0", body)
                 self.txt_live.config(fg=self.text_secondary)
@@ -2656,7 +2698,7 @@ class StealthOverlayApp:
         self._transcript_history = []
         self._live_transcript = ""
         self._live_partial = ""
-        if self._listening_mode and self._listening_active and self._assistant_state != "generating":
+        if self._listening_mode and self._listening_active:
             previous_turn = getattr(self, "_display_turn", None)
             self._display_turn = "awaiting-rearm"
             if self._send_ws_message({"type": "listening.start", "payload": {}}):
@@ -2778,7 +2820,7 @@ class StealthOverlayApp:
 
     # Named size presets — the overlay stays non-user-resizable; these are the
     # only explicit resize affordances (plus the bottom-right drag grip).
-    _SIZE_FACTORS = {"compact": 0.78, "normal": 1.0, "large": 1.35}
+    _SIZE_FACTORS = {"compact": 0.69, "normal": 1.0, "large": 1.35}
 
     def set_panel_size(self, preset: str):
         """Resize the overlay to a named preset (compact / normal / large).
@@ -3051,7 +3093,7 @@ class StealthOverlayApp:
             self._latest_detected = self._current_question
 
         def cb():
-            if self._listening_mode and (self._transcript_history or self._live_transcript):
+            if self._listening_mode:
                 self._render_live()
             else:
                 self._set_live_text(self._current_question or LIVE_PLACEHOLDER)
@@ -3251,6 +3293,7 @@ class StealthOverlayApp:
                 self._stream_buffer = ""
                 self._cancel_answer_auto_hide()
                 self._answer_replace_pending = False
+                self._apply_send_state()
                 self._paint_dot(False)
                 return
             self._clear_answer_area()
@@ -3273,6 +3316,8 @@ class StealthOverlayApp:
                 return
             self._assistant_state = "ready"
             self._active_gen_question = None
+            if self._listening_mode:
+                self._apply_send_state()
             # The final event may insert generic labels retroactively. Retain
             # the streamed layout only when the actual words are identical.
             final = self._reading_text(payload["answer"])
@@ -3525,6 +3570,7 @@ class StealthOverlayApp:
         """Manual ask fallback: POST /api/interviews/suggest-answer."""
         import urllib.request as _ur
         payload = json.dumps({"question": q, "question_type": "unknown",
+                              "interview_brief": getattr(self, "interview_brief", ""),
                               "session_id": self.session_id}).encode()
         req = _ur.Request(
             f"{self.api_url}/api/interviews/suggest-answer", data=payload,
@@ -3905,6 +3951,7 @@ def main(argv=None):
         listening_mode=opts["listening_mode"],
         auto_start_listening=opts["auto_start_listening"],
         auth_token=auth_token,
+        interview_brief=setup.get("interview_brief", ""),
         dev_bypass=bool(setup.get("dev_bypass")))
     if opts.get("start_hidden"):
         # Collapse into the 56x56 bubble right after the window paints, so the

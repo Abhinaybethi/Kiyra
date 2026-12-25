@@ -185,6 +185,8 @@ def delete_session(session_id: int, db: Session = Depends(get_db)):
 @router.post("/suggest-answer", response_model=AnswerSuggestionResponse)
 async def suggest_answer(data: AnswerSuggestionRequest, db: Session = Depends(get_db)):
     """Generate an AI answer suggestion for any question (standalone endpoint)."""
+    from realtime.interview_brief import with_brief
+    question = with_brief(data.question, data.interview_brief)
     profile = get_profile(db)
     session = None
     if data.session_id:
@@ -193,7 +195,7 @@ async def suggest_answer(data: AnswerSuggestionRequest, db: Session = Depends(ge
     orchestrator = InterviewOrchestrator(db, get_provider(db=db))
     if session:
         answer_data = await orchestrator.generate_answer_suggestion(
-            session, data.question, data.question_type
+            session, question, data.question_type
         )
         # model_used read from provider
         provider = get_provider(db=db)
@@ -207,8 +209,8 @@ async def suggest_answer(data: AnswerSuggestionRequest, db: Session = Depends(ge
         provider = get_provider(db=db)
         agent = AnswerAgent(db, provider)
         result = await agent.run(
-            data.question,
-            question=data.question,
+            question,
+            question=question,
             question_type=data.question_type,
             context=context,
             candidate_name=profile.name,

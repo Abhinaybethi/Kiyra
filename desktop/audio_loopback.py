@@ -13,7 +13,7 @@ acoustic recording.  The device's ``isLoopbackDevice`` flag and the WASAPI host
 API are verified before any stream is opened; a non-loopback device is refused.
 
 Chunks emitted by :class:`LoopbackCapture` are exactly what the backend expects
-on the WebSocket: **16000 Hz, mono, PCM16, 250 ms** WAV bytes (4000 samples).
+on the WebSocket: **16000 Hz, mono, PCM16, 100 ms** WAV bytes (1600 samples).
 Native-rate stereo float data is down-mixed and linearly resampled on the way.
 
 Additional guarantees:
@@ -22,7 +22,7 @@ Additional guarantees:
     inserted so the 16 kHz timeline stays continuous.
   * When Windows has no active render stream, WASAPI loopback delivers no
     callbacks at all.  A watchdog feeds digital silence (never microphone
-    audio) so the VAD/Whisper pipeline keeps receiving a steady 250 ms stream.
+    audio) so the VAD/Whisper pipeline keeps receiving a steady 100 ms stream.
   * Default playback endpoint changes (wired/Bluetooth headsets, speakers) are
     detected by :class:`WASAPIDeviceMonitor`; the stream is reinitialized on the
     new loopback endpoint.  If the endpoint disappears, capture reports the
@@ -40,8 +40,8 @@ import numpy as np
 from audio import encode_wav_bytes, pcm16_from_float32, resample_linear
 
 TARGET_SR = 16000
-CHUNK_SECONDS = 0.25
-CHUNK_SAMPLES = int(TARGET_SR * CHUNK_SECONDS)  # 4000 samples
+CHUNK_SECONDS = 0.10
+CHUNK_SAMPLES = int(TARGET_SR * CHUNK_SECONDS)  # 1600 samples
 
 # pyaudiowpatch's patched PortAudio sets AUDCLNT_STREAMFLAGS_LOOPBACK (0x20000)
 # internally when an endpoint with isLoopbackDevice=True is opened for input.
@@ -300,7 +300,7 @@ def validate_wasapi_loopback(info: dict) -> bool:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class _ChunkSink:
-    """Accumulate mono float32 @16 kHz and emit 250 ms PCM16 WAV chunks."""
+    """Accumulate mono float32 @16 kHz and emit 100 ms PCM16 WAV chunks."""
 
     def __init__(self, on_chunk: Optional[Callable[[bytes], None]],
                  chunk_samples: int = CHUNK_SAMPLES):
@@ -453,7 +453,7 @@ class LoopbackCapture:
     def _watchdog_loop(self):
         """WASAPI loopback emits NO callbacks while nothing is rendering.
 
-        Keep the 250 ms chunk stream alive with digital silence only.  This is
+        Keep the 100 ms chunk stream alive with digital silence only.  This is
         not an audio *source*: it is timeline filler for an idle render endpoint.
         """
         native = int(self.device["samplerate"])

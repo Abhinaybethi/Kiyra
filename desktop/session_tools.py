@@ -43,7 +43,7 @@ class SessionTools:
         self.clean = 0
         self.last_answer = self.started = self.first = None
         self.sent_at = None
-        self.active_turn = None
+        self.active_turn = self.submitted = None
         self.pending = self.turn = None
         self.result = "No verified audio answer yet"
 
@@ -55,6 +55,9 @@ class SessionTools:
         now = time.monotonic()
         if kind == "local.send":
             self.sent_at = now
+        elif kind == "turn.submitted" and data.get("next_turn_id"):
+            self.submitted, self.turn = self.turn, None
+            self.active_turn = data["next_turn_id"]
         elif kind == "listening.started":
             if data.get("turn_id") != self.active_turn:
                 self.active_turn = data.get("turn_id")
@@ -77,8 +80,10 @@ class SessionTools:
             if self.pending:
                 self.clean = 0
             self.pending = data.get("request_id") if (
-                data.get("source") == "send" and self.turn == question) else None
-            self.turn = None
+                data.get("source") == "send" and (self.submitted or self.turn) == question) else None
+            if self.submitted is None and data.get("source") == "send":
+                self.turn = None
+            self.submitted = None
             self.first = None
             self.started = (self.sent_at if self.sent_at is not None else now) if self.pending else None
             self.sent_at = None

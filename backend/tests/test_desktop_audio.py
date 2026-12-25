@@ -306,7 +306,7 @@ def test_validate_opens_actual_loopback_stream():
 # Loopback capture DSP (resample + downmix + chunking)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def test_loopback_capture_emits_4000_sample_mono_chunks():
+def test_loopback_capture_emits_1600_sample_mono_chunks():
     emitted = []
     cap = audio_loopback.LoopbackCapture(
         on_chunk=emitted.append,
@@ -322,12 +322,12 @@ def test_loopback_capture_emits_4000_sample_mono_chunks():
                                   {"input_buffer_adc_time": 1000.0})
     cap.stop()
 
-    assert len(emitted) == 16  # 4 s / 0.25 s
+    assert len(emitted) == 40  # 4 s / 0.10 s
     for wav in emitted:
         parsed = _decode_wav(wav)
         assert parsed["samplerate"] == 16000
         assert parsed["channels"] == 1
-        assert parsed["samples"].shape[0] == 4000
+        assert parsed["samples"].shape[0] == 1600
     assert 1900 <= int(_decode_wav(emitted[0])["samples"][0]) <= 2100
 
 
@@ -342,7 +342,7 @@ def test_loopback_capture_native_rate_equals_target_no_resample_error():
         np.full(16000 // 2, 0, dtype=np.int16).tobytes(),
         {"input_buffer_adc_time": 1.0})
     cap.stop()
-    assert len(emitted) == 2
+    assert len(emitted) == 5
 
 
 def test_timestamp_gap_is_reported_as_discontinuity():
@@ -369,7 +369,7 @@ def test_idle_watchdog_feeds_only_digital_silence(monkeypatch):
     cap = audio_loopback.LoopbackCapture(
         on_chunk=emitted.append, device_info=_normalised())
     assert cap.start() is True
-    time.sleep(0.45)  # enough silence to fill at least one 250 ms chunk
+    time.sleep(0.45)  # enough silence to fill at least one 100 ms chunk
     cap.stop()
     assert cap.silence_seconds > 0.0
     assert emitted
@@ -522,3 +522,19 @@ def _decode_wav(wav: bytes) -> dict:
             "samplerate": wf.getframerate(),
             "samples": np.frombuffer(raw, dtype=np.int16),
         }
+
+
+def test_one_native_callback_reaches_sender_without_waiting_for_more_audio():
+    emitted = []
+    cap = audio_loopback.LoopbackCapture(on_chunk=emitted.append, device_info=_normalised())
+    assert cap.start()
+    try:
+        stream = _STUBS["pa"].streams[-1]
+        frames = stream.kwargs["frames_per_buffer"]
+        assert frames == 4800
+        stream.feed(np.full(frames * 2, 1000, dtype=np.int16).tobytes(),
+                    {"input_buffer_adc_time": 10.0})
+        assert len(emitted) == 1
+        assert len(_decode_wav(emitted[0])["samples"]) == 1600
+    finally:
+        cap.stop()
