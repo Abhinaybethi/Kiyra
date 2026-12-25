@@ -1859,7 +1859,8 @@ class LiveSession:
                 user_prompt = f"{user_prompt}\n\n{note}"
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             system = developer_prompt(system, resolution.resolved_question or question,
-                                      qtype, analysis.requires_code)
+                                      qtype, analysis.requires_code, original=question,
+                                      followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
@@ -2290,7 +2291,8 @@ class LiveSession:
                 analysis=analysis, resolution=resolution, qtype=qtype)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             system = developer_prompt(system, resolution.resolved_question or question,
-                                      qtype, analysis.requires_code)
+                                      qtype, analysis.requires_code, original=question,
+                                      followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)

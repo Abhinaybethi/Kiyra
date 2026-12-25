@@ -20,13 +20,45 @@ def spoken_terms(text):
     return text
 
 
+_PROFILE_LINK = r"\b(hasone|belongsto)\b|\bbelongs\("
+
 _NOTES = (
-    (r"\b(hasone|belongsto|hasmany|sequelize)\b|\bbelongs\(",
-     "Sequelize is a SQL ORM. The method is belongsTo(), not belongs(). "
-     "User.hasOne(Profile, { foreignKey: 'userId' }) puts the key on the target Profile. "
-     "Profile.belongsTo(User, { foreignKey: 'userId' }) uses that same key on the source Profile. "
-     "Profile.userId references User.id. Enforce one-to-one with a UNIQUE constraint on Profile.userId. "
-     "User.hasMany(Expense) allows multiple expenses per user. Only cover the requested relationship."),
+    (_PROFILE_LINK,
+     "Sequelize uses belongsTo(). The difference is where the foreign key lives. "
+     "User.hasOne(Profile, { foreignKey: 'userId' }) puts it on the target Profile. "
+     "Profile.belongsTo(User, { foreignKey: 'userId' }) uses the same key on the source Profile. "
+     "For User.id 7, Profile.userId is 7. UNIQUE on Profile.userId prevents a second profile. "
+     "belongsTo alone does not imply one-to-one."),
+    (r"\bhasmany\b",
+     "User.hasMany(Expense, { foreignKey: 'userId' }) and Expense.belongsTo(User, "
+     "{ foreignKey: 'userId' }) describe the same one-to-many relationship. "
+     "Two expenses can both have userId 7. Unlike a one-to-one link, this key can repeat."),
+    (r"\b(belongstomany|many[ -]to[ -]many)\b",
+     "Sequelize belongsToMany uses a junction table. Student and Course each use "
+     "belongsToMany with through: 'Enrollment'. One enrollment links one student to one course."),
+    (r"\b(nginx|engine x)\b",
+     "Nginx accepts HTTP requests and can serve static files or reverse proxy /api to Node.js. "
+     "For example, GET /api/expenses goes through Nginx to Express, then the response returns through Nginx."),
+    (r"\bpm\s*2\b",
+     "PM2 supervises Node.js processes and can restart a crashed server. It does not proxy HTTP requests."),
+    (r"\b(socket\.?io|websockets?)\b",
+     "WebSocket keeps a two-way connection open. Socket.IO adds events, rooms and reconnection. "
+     "For chat, check membership before joining a room, persist the message, then broadcast to that room."),
+    (r"\b(transactions?|atomicity|acid)\b",
+     "A transaction commits related database writes together or rolls them back. "
+     "If inserting an expense succeeds but updating the total fails, roll back both writes."),
+    (r"\b(promises?|async\s*/?\s*await)\b",
+     "A Promise represents a pending, fulfilled or rejected result. An async function returns a Promise. "
+     "await resumes on fulfillment or throws on rejection. Use Promise.all for independent requests."),
+    (r"\b(props|react state)\b",
+     "Props are read-only inputs from a parent. State belongs to a component and changes through a setter. "
+     "An expense row can receive amount as a prop and keep isEditing in local state."),
+    (r"\b(usememo|usecallback)\b",
+     "useMemo caches a calculated value, such as a filtered expense list. useCallback caches a function "
+     "reference, such as a handler passed to a memoized child. Dependencies determine reuse."),
+    (r"\b(closures?)\b",
+     "A closure lets a function access bindings from its lexical scope after the outer function returns. "
+     "A counter factory returns an increment function that remembers its own count between calls."),
     (r"\b(jwt|authentication|authorization)\b",
      "Authentication verifies identity. Authorization checks permission. Verify the JWT and scope "
      "expense queries to the authenticated user. A valid token alone does not grant ownership."),
@@ -53,15 +85,29 @@ _NOTES = (
 )
 
 
-def developer_prompt(system, question, qtype, requires_code):
+def developer_prompt(system, question, qtype, requires_code, *, original="", followup=False):
     if qtype != "conceptual" and not requires_code:
         return system
     question = spoken_terms(question)
-    notes = [note for pattern, note in _NOTES if re.search(pattern, question, re.I)]
+    many_only = re.search(r"\bhasmany\b", question, re.I) and not re.search(
+        r"\bhasone\b", question, re.I)
+    matches = [(m.start(), note) for pattern, note in _NOTES
+               if not (many_only and pattern == _PROFILE_LINK)
+               and (m := re.search(pattern, question, re.I))]
+    notes = [note for _, note in sorted(matches)]
+    request = original or question
     if not requires_code:
         system += ("\nLead with the direct answer in one sentence. Put each following sentence on its own line. "
                    "For a simple concept, give one mechanism and one concrete example, then stop. "
                    "Prefer MERN examples when relevant. Respect explicitly named technologies and requested depth.")
+        if followup and re.search(r"\b(example|scenario|illustrate|show me)\b", request, re.I):
+            system += ("\nStart with the example itself. Reuse the previous entities. "
+                       "Show a specific input, action and result without repeating the definition.")
+        elif re.search(r"\b(vs|versus|compare|differences?|differentiate)\b", request, re.I):
+            system += ("\nOpen with the deciding difference. Compare both sides using the same "
+                       "example and explain when to choose each. Omit the recap.")
+        elif re.search(r"^\s*(why|what happens if)\b", request, re.I):
+            system += "\nStart with the cause or consequence, then explain the mechanism."
     if notes:
         system += "\nRelevant reference facts for examples only, never personal history:\n" + "\n".join(notes[:2])
     return system

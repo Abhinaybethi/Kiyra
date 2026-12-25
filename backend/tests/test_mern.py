@@ -21,3 +21,23 @@ def test_technical_layout():
     assert answer == "Definition\nNode.js runs JavaScript.\n\nWorking Mechanism\nIt uses V8.\nExpress runs on it."
     code = "Read this. Keep it.\n```js\nconsole.log(1)\n```"
     assert live_answer(code, "", "coding", True) == code
+
+
+def test_one_to_many_uses_repeated_keys():
+    prompt = developer_prompt("", "hasMany and belongsTo", "conceptual", False)
+    assert "Expense.belongsTo" in prompt and "User.hasOne" not in prompt
+
+
+def test_followup_and_comparison():
+    follow = developer_prompt("", "Give an example of useEffect", "conceptual", False,
+                              original="Give me an example", followup=True)
+    assert "Start with the example" in follow and "roomId" in follow
+    comparison = developer_prompt("", "useMemo vs useCallback", "conceptual", False)
+    assert "deciding difference" in comparison and "function reference" in comparison
+    assert "roomId" not in comparison
+
+
+def test_definition_stays_one_sentence():
+    result = live_answer("State holds component data. It can change.\n\nExample here.",
+                         "What is state?", "conceptual", False)
+    assert "State holds component data.\n\nWorking Mechanism\nIt can change." in result
