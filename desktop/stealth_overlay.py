@@ -2565,15 +2565,21 @@ class StealthOverlayApp:
             # Keep the draft intact for a rejected Send, but clear its display now.
             pending = getattr(self, "_pending_send", None)
             body = "" if pending else (self._live_transcript or "").strip()
-            self.txt_live.config(state=tk.NORMAL)
-            self.txt_live.delete("1.0", tk.END)
-            if not pending and self._live_partial and self._listening_active:
+            preview = not pending and self._live_partial and self._listening_active
+            if preview:
                 body = (body + " " + self._live_partial).strip()
-                self.txt_live.insert("1.0", body)
-                self.txt_live.config(fg=self.text_secondary)
-            else:
-                self.txt_live.insert("1.0", body or LIVE_PLACEHOLDER)
-                self.txt_live.config(fg=self.text_primary)
+            body = body or LIVE_PLACEHOLDER
+            previous = self.txt_live.get("1.0", "end-1c")
+            self.txt_live.config(state=tk.NORMAL)
+            if previous != body:
+                # Append newly recognized words without blanking the visible text.
+                # A revised hypothesis replaces the old wording in one Tk update.
+                if isinstance(previous, str) and previous and body.startswith(previous):
+                    self.txt_live.insert("end-1c", body[len(previous):])
+                else:
+                    self.txt_live.delete("1.0", tk.END)
+                    self.txt_live.insert("1.0", body)
+            self.txt_live.config(fg=self.text_secondary if preview else self.text_primary)
             # Auto-scroll to the end so the latest (right-most) words of a long
             # transcript are visible instead of being hidden above the viewport.
             self.txt_live.see(tk.END)

@@ -1223,3 +1223,55 @@ async def test_focus_is_session_local_and_reaches_each_prompt(monkeypatch):
         assert calls[-1].count(brief) == 1
     assert len(calls) == 2
     assert not getattr(make_session(), "_interview_brief", "")
+
+
+@pytest.mark.asyncio
+async def test_caption_updates_coalesce_without_auto_answers(monkeypatch):
+    import threading
+    sess = make_session()
+    sess._listening_active = True
+    monkeypatch.setattr(session_mod.settings, "realtime_speculative_enabled", False)
+    monkeypatch.setattr(session_mod.settings, "realtime_partial_interval_s", 0.3)
+    monkeypatch.setattr(session_mod, "final_stt_busy", lambda: False)
+    gate = threading.Event()
+    started = threading.Event()
+    seen = []
+
+    def decode(*args, **kwargs):
+        seen.append(sess._receiver.speech_seconds)
+        if len(seen) == 1:
+            started.set()
+            gate.wait(2)
+            return stt_result("Explain")
+        return stt_result("Explain middleware")
+
+    monkeypatch.setattr(session_mod, "transcribe_with_lock", decode)
+    sess._receiver.speech_seconds = 0.5
+    sess._maybe_trigger_partial()
+    first = sess._partial_task
+    assert await asyncio.to_thread(started.wait, 1)
+    for t in (0.8, 0.9, 1.0):
+        sess._receiver.speech_seconds = t
+        sess._maybe_trigger_partial()
+    gate.set()
+    await first
+    if sess._partial_task:
+        await sess._partial_task
+    assert seen == [0.5, 1.0]
+    assert [p["text"] for p in payloads(sess.ws, EventType.TRANSCRIPT_PARTIAL.value)] == [
+        "Explain", "Explain middleware"]
+    assert not sess.turn.get_current()
+    assert sess._answer_task is None
+
+
+@pytest.mark.asyncio
+async def test_late_preview_does_not_repeat_final_segment(monkeypatch):
+    sess = make_session()
+
+    def decode(*args, **kwargs):
+        sess._turn_seq += 1
+        return stt_result("Already finalized")
+
+    monkeypatch.setattr(session_mod, "transcribe_with_lock", decode)
+    await sess._run_partial()
+    assert not payloads(sess.ws, EventType.TRANSCRIPT_PARTIAL.value)

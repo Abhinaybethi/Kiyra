@@ -171,3 +171,20 @@ class PendingDraftTests(unittest.TestCase):
         self.assertEqual(app.txt_live.insert.call_args.args[1], "Question two")
         app._on_question_enter(event)
         self.assertEqual(app._send_ws_message.call_count, 2)
+
+    def test_preview_appends_then_corrects_while_answer_streams(self):
+        app = StealthOverlayApp.__new__(StealthOverlayApp)
+        app._listening_panel = app._listening_active = True
+        app._assistant_state = "generating"
+        app._live_transcript = ""
+        app._safe_after = lambda fn: fn()
+        app._render_history = Mock()
+        app.text_secondary = "gray"
+        app.txt_live = Mock()
+        app.txt_live.get.return_value = "Explain"
+        app._ui_transcript_partial({"text": "Explain express"})
+        app.txt_live.delete.assert_not_called()
+        app.txt_live.insert.assert_called_once_with("end-1c", " express")
+        app.txt_live.get.return_value = "Explain express"
+        app._ui_transcript_partial({"text": "Explain Express.js"})
+        app.txt_live.insert.assert_called_with("1.0", "Explain Express.js")
