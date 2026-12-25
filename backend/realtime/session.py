@@ -73,6 +73,7 @@ from realtime.formatting import answer_issues, live_answer, plain_answer, trim_d
 from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
+from realtime.mern import developer_prompt
 from realtime.interview_brief import clean_brief, with_brief
 from realtime.prompts import live_prose_request, realtime_system, qtype_for_question
 from realtime.transcription import final_stt_busy, transcribe_with_lock
@@ -1159,20 +1160,24 @@ class LiveSession:
 
     def _maybe_trigger_partial(self):
         """Schedule a partial transcription when enough NEW speech has gathered."""
-        if not settings.realtime_speculative_enabled:
+        # Live captions are independent of automatic answer speculation.
+        if not self._listening_mode and not settings.realtime_speculative_enabled:
             return
-        if self._spec_task and not self._spec_task.done():
+        if not self._listening_mode and self._spec_task and not self._spec_task.done():
             return  # already speculating — leave CPU for the LLM
         if final_stt_busy():
             return  # never steal CPU from the authoritative final transcription
-        if self._partial_task and not self._partial_task.done():
-            return  # one partial in flight is enough
         speech = self._receiver.speech_seconds
         if speech < settings.realtime_partial_speech_s:
             return
         if (self._last_partial_speech > 0 and
                 speech - self._last_partial_speech + 1e-9 < settings.realtime_partial_interval_s):
             return
+        if self._partial_task and not self._partial_task.done():
+            # A single flag coalesces all incoming frames. Never queue old snapshots.
+            self._preview_due = True
+            return
+        self._preview_due = False
         self._last_partial_speech = speech
         self._partial_task = asyncio.create_task(self._run_partial())
 
@@ -1180,6 +1185,7 @@ class LiveSession:
         """Transcribe the audio buffered *so far* and possibly start speculation."""
         try:
             owner = self._turn_id
+            revision = getattr(self, "_turn_seq", 0)
             snapshot = self._receiver.snapshot()
             if snapshot.size < settings.audio_sample_rate * 0.4:
                 return
@@ -1203,7 +1209,9 @@ class LiveSession:
             if not result.text or len(result.text.strip()) < 3:
                 return
 
-            if self._listening_mode and owner != self._turn_id:
+            if self._listening_mode and (
+                owner != self._turn_id or revision != getattr(self, "_turn_seq", 0)
+            ):
                 return
             # Incremental transcript reaches the UI immediately (Metric C/Phase 3).
             await self.send(EventType.TRANSCRIPT_PARTIAL, {
@@ -1284,6 +1292,11 @@ class LiveSession:
             print(f"[Session {self.session.id}] Partial pipeline error: {e}")
         finally:
             self._partial_task = None
+            if (getattr(self, "_preview_due", False) and self._running
+                    and self._listening_mode and self._listening_active
+                    and self._receiver.speech_seconds > 0
+                    and not asyncio.current_task().cancelling()):
+                self._maybe_trigger_partial()
 
     # ────────────────────────────────────────────────────────────────────────
     # Transcript aggregation + question detection
@@ -1845,6 +1858,8 @@ class LiveSession:
             if note:
                 user_prompt = f"{user_prompt}\n\n{note}"
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
+            system = developer_prompt(system, resolution.resolved_question or question,
+                                      qtype, analysis.requires_code)
             system += grounding(analysis, context, project_evidence, resolution)
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
@@ -2274,6 +2289,8 @@ class LiveSession:
                 system, user_prompt, per_type_max, question=question,
                 analysis=analysis, resolution=resolution, qtype=qtype)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
+            system = developer_prompt(system, resolution.resolved_question or question,
+                                      qtype, analysis.requires_code)
             system += grounding(analysis, context, project_evidence, resolution)
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)

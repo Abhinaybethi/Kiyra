@@ -117,10 +117,9 @@ class Settings(BaseSettings):
     # Override with TRANSCRIPTION_INITIAL_PROMPT (no KIYRA_ prefix — this
     # Settings class sets no env_prefix).
     transcription_initial_prompt: str = (
-        "Kiyra, an interview copilot. FastAPI, Next.js, TypeScript, Python, "
-        "WebSocket, Whisper, Ollama, PostgreSQL, SQLAlchemy, Alembic, "
-        "Tkinter, RAG, embeddings, asyncio, uvicorn, pytest, Docker, "
-        "Kubernetes, Redis, Celery, machine learning"
+        "Kiyra, MERN stack, MongoDB, Mongoose, Express.js, React, Node.js, "
+        "JavaScript, useEffect, useState, JWT, Sequelize, hasOne, belongsTo, "
+        "hasMany, MySQL, TypeScript, WebSocket, FastAPI, Python"
     )
     # Append the candidate's own project and skill names from the database so
     # the hint matches the vocabulary of the interview actually being taken.
@@ -134,7 +133,7 @@ class Settings(BaseSettings):
 
     # Early / partial transcription (incremental STT + speculative preparation)
     realtime_partial_speech_s: float = 0.4  # Accumulated speech before the first partial STT fires
-    realtime_partial_interval_s: float = 0.6  # Min speech growth between partial STT calls
+    realtime_partial_interval_s: float = 0.3  # Min speech growth between partial STT calls
     realtime_prefetch_confidence: float = 0.5  # Conf needed to at least prefetch RAG on a partial
     realtime_speculative_enabled: bool = True  # Master switch for speculative generation
     realtime_speculative_min_confidence: float = 0.62  # Conf needed to start speculation
