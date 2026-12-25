@@ -133,7 +133,7 @@ class Settings(BaseSettings):
     turn_final_flush_timeout: float = 3.0  # bounded wait for the trailing STT
 
     # Early / partial transcription (incremental STT + speculative preparation)
-    realtime_partial_speech_s: float = 0.6  # Accumulated speech before the first partial STT fires
+    realtime_partial_speech_s: float = 0.4  # Accumulated speech before the first partial STT fires
     realtime_partial_interval_s: float = 0.6  # Min speech growth between partial STT calls
     realtime_prefetch_confidence: float = 0.5  # Conf needed to at least prefetch RAG on a partial
     realtime_speculative_enabled: bool = True  # Master switch for speculative generation

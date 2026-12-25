@@ -115,7 +115,7 @@ def _wheel_units(event) -> int:
 # widgets (like this combobox) are what make a shrunken panel clip; keeping the
 # preset -> chars map here lets set_panel_size re-fit instead of letting the
 # requested width go stale when the window gets smaller.
-AUDIO_COMBO_CHARS = {"compact": 16, "normal": 26, "large": 34}
+AUDIO_COMBO_CHARS = {"compact": 12, "normal": 26, "large": 34}
 
 
 def _fs(size) -> int:
@@ -262,6 +262,7 @@ except Exception:
 # deliberately no sounddevice/microphone import in this module.
 from session_tools import SessionTools
 from audio_loopback import (
+    CHUNK_SECONDS,
     MONITOR_INTERVAL_SECONDS,
     LoopbackCapture,
     WASAPIDeviceMonitor,
@@ -363,7 +364,7 @@ class StealthOverlayApp:
 
         # Audio params
         self.target_sr = 16000
-        self.chunk_seconds = 0.25  # 250ms frames — bounded real-time chunking
+        self.chunk_seconds = CHUNK_SECONDS
 
         # Bounded per-device ingestion queues (drop oldest, never block callback)
         self._device_queue_size = 64
@@ -2819,7 +2820,7 @@ class StealthOverlayApp:
 
     # Named size presets — the overlay stays non-user-resizable; these are the
     # only explicit resize affordances (plus the bottom-right drag grip).
-    _SIZE_FACTORS = {"compact": 0.78, "normal": 1.0, "large": 1.35}
+    _SIZE_FACTORS = {"compact": 0.69, "normal": 1.0, "large": 1.35}
 
     def set_panel_size(self, preset: str):
         """Resize the overlay to a named preset (compact / normal / large).

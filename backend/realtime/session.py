@@ -9,7 +9,7 @@ Error states: STT_ERROR, PROVIDER_UNAVAILABLE, WEBSOCKET_DISCONNECTED, AUDIO_ERR
 
 Latency architecture (overlap, not sequential waiting):
 
-    Audio frames (250ms) → VAD → speech buffer
+    Audio frames (100ms desktop) → VAD → speech buffer
         ├─ partial STT when speech >= partial_trigger_speech_s  ──────────┐
         │      → `transcript.partial` event                              │
         │      → question-prefix detection (cheap, no LLM)               │
@@ -1170,7 +1170,8 @@ class LiveSession:
         speech = self._receiver.speech_seconds
         if speech < settings.realtime_partial_speech_s:
             return
-        if (speech - self._last_partial_speech) < settings.realtime_partial_interval_s:
+        if (self._last_partial_speech > 0 and
+                speech - self._last_partial_speech + 1e-9 < settings.realtime_partial_interval_s):
             return
         self._last_partial_speech = speech
         self._partial_task = asyncio.create_task(self._run_partial())
