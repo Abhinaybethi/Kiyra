@@ -165,3 +165,38 @@ def test_profile_vocab_degrades_to_empty_string_on_db_failure(monkeypatch):
     monkeypatch.setattr(T, "_vocab_cache", None, raising=False)
 
     assert T._profile_vocab() == ""
+
+
+def test_preview_cache_cannot_supply_final(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+
+    class Model:
+        def transcribe(self, audio, **kwargs):
+            calls.append(kwargs)
+            return iter([SimpleNamespace(start=0, end=1, text=str(len(calls)))]), None
+
+    monkeypatch.setattr(T, "_transcription_cache", {})
+    monkeypatch.setattr(T, "_wav_duration", lambda data: 1)
+    monkeypatch.setattr(T, "_initial_prompt", lambda: "project terms")
+    for fast, expected in [(True, "1"), (False, "2"), (False, "2")]:
+        assert T.transcribe_audio_bytes(b"same", fast=fast, model=Model()).text == expected
+    assert len(calls) == 2
+    assert calls[0]["temperature"] == 0 and calls[0]["initial_prompt"] is None
+    assert "temperature" not in calls[1] and calls[1]["initial_prompt"] == "project terms"
+
+
+def test_uncached_preview_falls_back(monkeypatch):
+    calls = []
+
+    def build(threads, *, cached_preview=False):
+        calls.append((threads, cached_preview))
+        if cached_preview:
+            raise FileNotFoundError
+        return "base"
+
+    monkeypatch.setattr(T, "_partial_model", None)
+    monkeypatch.setattr(T, "_build_model", build)
+    monkeypatch.setattr(T.os, "cpu_count", lambda: 12)
+    assert T._get_partial_model() == "base"
+    assert calls == [(4, True), (4, False)]

@@ -111,7 +111,7 @@ def _initial_prompt() -> Optional[str]:
     return text[:_vocab_max_chars].rstrip(" ,")
 
 
-def _build_model(cpu_threads: int):
+def _build_model(cpu_threads: int, *, cached_preview=False):
     """Construct a WhisperModel from the local cache, falling back to a fetch.
 
     faster-whisper contacts the Hugging Face Hub on construction; when the
@@ -121,7 +121,7 @@ def _build_model(cpu_threads: int):
     instantly; we only fall back to a network fetch on a first-ever run.
     """
     from faster_whisper import WhisperModel
-    model_size = settings.transcription_model  # base, small, medium, large
+    model_size = "tiny.en" if cached_preview else settings.transcription_model
     device = "cuda" if _has_gpu() else "cpu"
     common = dict(
         device=device,
@@ -134,6 +134,8 @@ def _build_model(cpu_threads: int):
         print(f"[Whisper] Loaded {model_size} model on {device} with int8 "
               f"(cached, cpu_threads={cpu_threads})")
     except Exception:
+        if cached_preview:
+            raise
         model = WhisperModel(model_size, **common)
         print(f"[Whisper] Loaded {model_size} model on {device} with int8 "
               f"(downloaded, cpu_threads={cpu_threads})")
@@ -168,19 +170,16 @@ def _get_model():
 
 
 def _get_partial_model():
-    """Get or create the low-priority partial/speculative Whisper model.
-
-    A second instance of the same (cached) model with its own inference lock so
-    a preview call can never delay the authoritative final transcription. Uses
-    far fewer CPU threads so that when both lanes are busy the final keeps the
-    bulk of the cores (measured: final 8 / partial 2 keeps the final within
-    ~0.5s of its solo latency while a partial runs)."""
+    """Use a cached English preview model without downloading extra weights."""
     global _partial_model
     if _partial_model is None:
         with _partial_model_load_lock:
             if _partial_model is None:
-                threads = max(1, (os.cpu_count() or 8) // 6)
-                _partial_model = _build_model(threads)
+                threads = min(4, max(1, (os.cpu_count() or 8) // 3))
+                try:
+                    _partial_model = _build_model(threads, cached_preview=True)
+                except Exception:
+                    _partial_model = _build_model(threads)
     return _partial_model
 
 
@@ -229,7 +228,7 @@ def transcribe_audio_bytes(
         return TranscriptionResult(text="", duration=0.0)
 
     # Cache key: hash of audio bytes
-    cache_key = hashlib.md5(audio_bytes).hexdigest()
+    cache_key = (fast, hashlib.md5(audio_bytes).hexdigest())
     global _transcription_cache, _transcription_hits
     if cache_key in _transcription_cache:
         result = _transcription_cache[cache_key]
@@ -240,7 +239,8 @@ def transcribe_audio_bytes(
     # faster-whisper accepts seekable BinaryIO — decode fully in memory.
     # The vocabulary hint is resolved once per call (cached for a minute) so a
     # project/skill rename is picked up without a per-utterance DB query.
-    prompt = _initial_prompt()
+    # Avoid profile reads and a long decoder prefix on each provisional update.
+    prompt = None if fast else _initial_prompt()
     try:
         segments_stream, info = _transcribe(
             model, io.BytesIO(audio_bytes), fast=fast, initial_prompt=prompt)
@@ -325,6 +325,7 @@ def _transcribe(model, audio_input, fast: bool = False,
         audio_input,
         beam_size=1,  # Greedy decoding — significantly faster than beam 5
         best_of=1,
+        **({"temperature": 0.0} if fast else {}),  # No fallback retries on previews
         language="en",
         vad_filter=False,
         condition_on_previous_text=False,  # Reduce hallucination on short utterances
@@ -348,15 +349,16 @@ def transcribe_with_lock(
     authoritative final transcription — the measured "listening latency" was
     the final queued behind an in-flight partial on the shared model.
     """
-    if fast:
-        with _partial_infer_lock:
-            return transcribe_audio_bytes(
-                audio_bytes, audio_format=audio_format, fast=True,
-                model=_get_partial_model())
-    with _model_lock:
-        return transcribe_audio_bytes(
-            audio_bytes, audio_format=audio_format, fast=False,
-            model=_get_model())
+    started = time.monotonic()
+    with (_partial_infer_lock if fast else _model_lock):
+        acquired = time.monotonic()
+        result = transcribe_audio_bytes(
+            audio_bytes, audio_format=audio_format, fast=fast,
+            model=_get_partial_model() if fast else _get_model())
+    print(f"[STT-TIME] {'preview' if fast else 'final'} "
+          f"queue_ms={(acquired - started) * 1000:.0f} "
+          f"process_ms={(time.monotonic() - acquired) * 1000:.0f}")
+    return result
 
 
 def final_stt_busy() -> bool:
