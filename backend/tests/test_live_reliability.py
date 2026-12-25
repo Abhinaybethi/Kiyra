@@ -91,12 +91,13 @@ def test_five_voice_turns_clear_and_stale_segment():
     app._assistant_state = "ready"
     app._send_ws_message = MagicMock(return_value=True)
     app.txt_live = MagicMock()
+    app.text_primary = app.text_secondary = "white"
     for index in range(5):
         turn = str(index)
         app._ui_listening_started({"turn_id": turn})
         app._ui_transcript_partial({"text": "Question"})
         app._ui_transcript_segment({"turn_id": turn, "current": "Question " + turn})
-    assert app.txt_live.insert.call_args.args[1].count("Question") == 5
+    assert app.txt_live.insert.call_args.args[1] == "Question 4"
     assert app._live_transcript == "Question 4"
     app.clear_inputs()
     app._ui_transcript_segment({"turn_id": "4", "current": "Late"})

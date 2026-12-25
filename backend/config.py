@@ -126,12 +126,6 @@ class Settings(BaseSettings):
     # the hint matches the vocabulary of the interview actually being taken.
     transcription_vocab_from_profile: bool = True
 
-    # Partial / speculative STT interval — how often to run speculative
-    # transcription on accumulated speech. Lower = faster feedback but more
-    # CPU load. Override with KIYRA_REALTIME_PARTIAL_INTERVAL_S.
-    realtime_partial_interval_s: float = 1.0  # was 1.2 — faster partial loop
-    realtime_partial_speech_s: float = 1.0  # fire first partial after 1s of speech
-
     # ── Interview Listening Mode (Phase 5.4) ─────────────────────────────
     # The user, not VAD, decides where the question ends. A turn is only
     # submitted by an explicit SEND.
@@ -139,8 +133,8 @@ class Settings(BaseSettings):
     turn_final_flush_timeout: float = 3.0  # bounded wait for the trailing STT
 
     # Early / partial transcription (incremental STT + speculative preparation)
-    realtime_partial_speech_s: float = 1.2  # Accumulated speech before the first partial STT fires
-    realtime_partial_interval_s: float = 1.2  # Min speech growth between partial STT calls
+    realtime_partial_speech_s: float = 0.6  # Accumulated speech before the first partial STT fires
+    realtime_partial_interval_s: float = 0.6  # Min speech growth between partial STT calls
     realtime_prefetch_confidence: float = 0.5  # Conf needed to at least prefetch RAG on a partial
     realtime_speculative_enabled: bool = True  # Master switch for speculative generation
     realtime_speculative_min_confidence: float = 0.62  # Conf needed to start speculation

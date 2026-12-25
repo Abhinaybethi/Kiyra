@@ -897,7 +897,8 @@ class StealthOverlayApp:
         )
         self.entry_manual.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8, ipady=8)
         self.entry_manual.insert(0, ASK_PLACEHOLDER)
-        self.entry_manual.bind("<Return>", lambda e: self.send_manual_question())
+        for key in ("<Return>", "<KP_Enter>"):
+            self.root.bind(key, self._on_question_enter, add="+")
         self.entry_manual.bind("<FocusIn>", self._entry_focus_in)
 
         self.btn_clear_manual = self._btn(manual, "✕", self.clear_inputs,
@@ -1441,8 +1442,7 @@ class StealthOverlayApp:
         def show():
             # Preview the OCR text without replacing the pending voice turn.
             self._switch_tab(False)
-            self._set_live_text("\n".join(filter(None, [*self._transcript_history,
-                                                        self._live_transcript, question])))
+            self._set_live_text("\n".join(filter(None, [self._live_transcript, question])))
 
         self._safe_after(show)
         self._submit_question(
@@ -2299,11 +2299,22 @@ class StealthOverlayApp:
             {"type": "listening.stop" if self._listening_active
              else "listening.start", "payload": {}})
 
+    def _on_question_enter(self, event):
+        if event.widget is self.entry_manual and self.entry_manual.get().strip() not in ("", ASK_PLACEHOLDER):
+            if self._assistant_state != "generating" and not self._pending_send:
+                self.send_manual_question()
+                self.entry_manual.delete(0, tk.END)
+            return "break"
+        self._send_turn()
+        return "break"
+
     def _send_turn(self):
         """SEND is the only thing that submits a question in this mode."""
         if not self._listening_mode:
             return
-        if self._assistant_state == "generating" or not self._can_send:
+        # Enter can ask the server to finalize speech before the first segment.
+        partial = getattr(self, "_live_partial", "") or ""
+        if self._assistant_state == "generating" or not (self._can_send or partial.strip()):
             # Defence in depth: the button is disabled too, but a second
             # submission must be impossible even if a click slips through.
             return
@@ -2312,12 +2323,12 @@ class StealthOverlayApp:
             return
         # A final speech segment may arrive before the submission acknowledgement.
         self._pending_send = draft or True
-        self._set_send_enabled(False)
+        self._render_live()
         self.session_tools.observe("local.send", {})
         payload = {"turn_id": draft} if draft else {}
         if not self._send_ws_message({"type": "turn.send", "payload": payload}):
             self._pending_send = None
-            self._set_send_enabled(True)
+            self._render_live()
             self.session_tools.observe("error", {})
             self._answer_notice("Send failed. Wait for reconnection and retry.")
 
@@ -2403,6 +2414,7 @@ class StealthOverlayApp:
 
     def _ui_turn_error(self, payload: dict):
         self._pending_send = None
+        self._safe_after(self._render_live)
         code = payload.get("code") or ""
         if code in ("answer_generation_failed", "provider_unavailable"):
             if self._is_stale_request(payload.get("request_id")):
@@ -2544,10 +2556,12 @@ class StealthOverlayApp:
         if self._listening_panel is None or not hasattr(self, "txt_live"):
             return
         try:
-            body = "\n".join([*self._transcript_history, self._live_transcript or ""]).strip()
+            # Keep the draft intact for a rejected Send, but clear its display now.
+            pending = getattr(self, "_pending_send", None)
+            body = "" if pending else (self._live_transcript or "").strip()
             self.txt_live.config(state=tk.NORMAL)
             self.txt_live.delete("1.0", tk.END)
-            if self._live_partial and self._listening_active:
+            if not pending and self._live_partial and self._listening_active:
                 body = (body + " " + self._live_partial).strip()
                 self.txt_live.insert("1.0", body)
                 self.txt_live.config(fg=self.text_secondary)
@@ -3073,7 +3087,7 @@ class StealthOverlayApp:
             self._latest_detected = self._current_question
 
         def cb():
-            if self._listening_mode and (self._transcript_history or self._live_transcript):
+            if self._listening_mode:
                 self._render_live()
             else:
                 self._set_live_text(self._current_question or LIVE_PLACEHOLDER)

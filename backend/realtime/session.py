@@ -639,6 +639,7 @@ class LiveSession:
             )
 
         if not was_voiced and is_voiced:
+            self._last_partial_speech = 0.0
             self._vad_speech_started = time.monotonic()
             self._vad_end_mono = None  # speech is ongoing — no audio-end mark yet
             print(f"[VAD] SPEECH_START rms={rms:.4f}")

@@ -138,3 +138,36 @@ class PendingDraftTests(unittest.TestCase):
                          {"type": "turn.send", "payload": {"turn_id": "t2"}})
         app._ui_turn_error({"code": "too_short"})
         self.assertIsNone(app._pending_send)
+
+    def test_enter_clears_immediately_and_displays_only_next_draft(self):
+        from stealth_overlay import LIVE_PLACEHOLDER
+        app = StealthOverlayApp.__new__(StealthOverlayApp)
+        app._safe_after = lambda fn: fn()
+        app._listening_mode = app._listening_active = True
+        app._assistant_state = "ready"
+        app._pending_send = None
+        app._display_turn = "t1"
+        app._live_transcript = ""
+        app._live_partial = "Question one"
+        app._can_send = False
+        app._transcript_history = []
+        app._question_history = []
+        app._listening_panel = app.session_tools = Mock()
+        app._render_history = app._clamp_history_index = Mock()
+        app.text_primary = app.text_secondary = "white"
+        app.txt_live = Mock()
+        app.entry_manual = Mock()
+        app.entry_manual.get.return_value = ""
+        app._send_ws_message = Mock(return_value=True)
+        event = SimpleNamespace(widget=app.entry_manual)
+        app._on_question_enter(event)
+        self.assertEqual(app.txt_live.insert.call_args.args[1], LIVE_PLACEHOLDER)
+        app._ui_turn_error({"code": "empty_turn"})
+        self.assertEqual(app.txt_live.insert.call_args.args[1], "Question one")
+        app._on_question_enter(event)
+        app._ui_turn_submitted({"question": "Question one", "next_turn_id": "t2"})
+        self.assertEqual(app.txt_live.insert.call_args.args[1], LIVE_PLACEHOLDER)
+        app._ui_transcript_partial({"turn_id": "t2", "text": "Question two"})
+        self.assertEqual(app.txt_live.insert.call_args.args[1], "Question two")
+        app._on_question_enter(event)
+        self.assertEqual(app._send_ws_message.call_count, 2)
