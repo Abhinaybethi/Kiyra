@@ -284,12 +284,22 @@ def sql_definition(question):
     """Only exact bare definitions. Never swallow a follow-up or a query task."""
     if re.fullmatch(r"\s*(?:what is|what['’]s|define|explain)\s+s\s*q\s*l[\s?.!]*",
                     question, re.I):
-        return ("Definition\nSQL stands for Structured Query Language.\n"
-                "It is a language for working with relational databases such as MySQL and PostgreSQL.\n\n"
-                "Working Mechanism\nTables organize data into rows and columns.\n"
-                "SELECT reads data, while INSERT, UPDATE and DELETE change it.\n"
-                "WHERE filters rows and JOIN combines related data from multiple tables.\n\n"
-                "Example\nSELECT name FROM users WHERE active = 1;\n"
-                "This query reads the name column and includes only active users.\n"
-                "If Asha is active and Ravi is inactive, the result contains only Asha.")
+        return """SQL stands for Structured Query Language.
+It is a standardized, declarative programming language used to define database structures and to store, retrieve and manipulate data in relational database management systems (RDBMS) such as MySQL, PostgreSQL, Oracle Database and SQL Server.
+
+SQL lets you specify the result you want while the database decides how to execute the query.
+
+Working Mechanism
+
+• Tables organize data into rows and columns.
+• Primary keys identify rows, and foreign keys link related records.
+• SQL lets you filter, sort, group and aggregate data.
+• Transactions let you commit related changes together or roll them back.
+• Constraints enforce rules that maintain data integrity.
+
+```sql
+SELECT name, salary
+FROM employees
+WHERE salary > 50000;
+```"""
     return ""

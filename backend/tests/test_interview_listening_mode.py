@@ -1312,8 +1312,10 @@ async def test_sql_definition_after_project_has_no_personal_claims(monkeypatch):
         await asyncio.wait_for(sess._answer_task, timeout=5)
     answer = payloads(sess.ws, EventType.ANSWER_GENERATED.value)[-1]["answer"]
     assert "Structured Query Language" in answer and "SELECT name" in answer
-    assert answer.index("Definition") < answer.index("Working Mechanism") < answer.index("Example")
-    assert "WHERE filters rows" in answer and "only Asha" in answer
+    assert "standardized, declarative" in answer
+    assert answer.index("RDBMS") < answer.index("Working Mechanism") < answer.index("```sql")
+    assert answer.count("• ") == 5
+    assert answer.endswith("SELECT name, salary\nFROM employees\nWHERE salary > 50000;\n```")
     assert "MongoDB" not in answer and "I built" not in answer
 
 
