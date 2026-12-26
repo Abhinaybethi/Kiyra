@@ -186,7 +186,11 @@ def delete_session(session_id: int, db: Session = Depends(get_db)):
 async def suggest_answer(data: AnswerSuggestionRequest, db: Session = Depends(get_db)):
     """Generate an AI answer suggestion for any question (standalone endpoint)."""
     from realtime.interview_brief import with_brief
+    from realtime.portfolio import evidence
+    facts = evidence(data.portfolio, data.question)
     question = with_brief(data.question, data.interview_brief)
+    if facts:
+        question = facts + "\n\nQuestion: " + question
     profile = get_profile(db)
     session = None
     if data.session_id:

@@ -211,6 +211,12 @@ def live_answer(text: str, question: str, qtype: str, requires_code: bool) -> st
         first, rest = "Definition", "Working Mechanism"
     else:
         first, rest = "Answer", "Explanation"
+    if first == "Definition":
+        # Keep the first sentence separate even if the model grouped two
+        # sentences above a blank line, or started the next line with useState.
+        lines = text.strip().split("\n", 1)
+        if len(lines) == 2 and lines[0].endswith((".", "!", "?")):
+            return f"{first}\n{lines[0]}\n\n{rest}\n{lines[1].lstrip()}"
     parts = re.split(r"\n\s*\n", text.strip(), maxsplit=1)
     if len(parts) == 1:
         parts = re.split(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])", parts[0], maxsplit=1)

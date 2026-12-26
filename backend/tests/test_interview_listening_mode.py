@@ -1275,3 +1275,28 @@ async def test_late_preview_does_not_repeat_final_segment(monkeypatch):
     monkeypatch.setattr(session_mod, "transcribe_with_lock", decode)
     await sess._run_partial()
     assert not payloads(sess.ws, EventType.TRANSCRIPT_PARTIAL.value)
+
+
+@pytest.mark.asyncio
+async def test_selected_portfolio_reaches_provider(monkeypatch):
+    calls = []
+
+    class Capture(FakeProvider):
+        async def complete(self, messages, **kwargs):
+            calls.append(messages)
+            return await super().complete(messages, **kwargs)
+
+    sess = make_session(provider=Capture())
+    monkeypatch.setattr(session_mod, "retrieve_context_sync",
+                        lambda *a, **k: ("", {"embed_ms": 1.0, "search_ms": 1.0}))
+    await sess._handle_text_message(json.dumps(
+        {"type": "interview.focus", "payload": {"portfolio": ["expense", "chat"]}}))
+    for text in ("Explain Expense Tracker", "How did you verify payments?",
+                 "Explain Cove", "What is Express middleware?"):
+        await sess._handle_text_message(json.dumps({"type": "turn.send", "payload": {"text": text}}))
+        await asyncio.wait_for(sess._answer_task, timeout=5)
+    assert len(calls) == 4
+    assert all("Cashfree" in call[-1]["content"] for call in calls[:2])
+    assert "SQLite" in calls[2][-1]["content"] and "Cashfree" not in calls[2][-1]["content"]
+    assert "Selected repository facts" not in calls[3][-1]["content"]
+    assert "neutral technical examples" in calls[3][0]["content"]
