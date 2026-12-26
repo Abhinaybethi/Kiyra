@@ -74,6 +74,7 @@ from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
 from realtime.mern import developer_prompt
+from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
 from realtime.prompts import live_prose_request, realtime_system, qtype_for_question
 from realtime.transcription import final_stt_busy, transcribe_with_lock
@@ -1705,6 +1706,13 @@ class LiveSession:
     async def _live_context(self, question, resolution, analysis, project_match,
                             perf, top_k, max_chars, qtype):
         """Overlap independent lookups while retaining their own deadlines."""
+        keys = getattr(self, "_portfolio", ())
+        if keys:
+            facts = portfolio_evidence(keys, question, self._get_memory().turns, resolution.followup)
+            if facts:
+                analysis.project_related = True
+                return "", "portfolio", facts, None
+
         async def resume():
             try:
                 return await asyncio.wait_for(self._bounded_rag(
@@ -1858,9 +1866,14 @@ class LiveSession:
             if note:
                 user_prompt = f"{user_prompt}\n\n{note}"
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
-            system = developer_prompt(system, resolution.resolved_question or question,
-                                      qtype, analysis.requires_code, original=question,
-                                      followup=resolution.followup)
+            if rag_note == "portfolio":
+                system += "\nUse only the selected project evidence for implementation details. State gaps honestly."
+            else:
+                if qtype == "conceptual" and not analysis.project_related:
+                    system += "\nUse neutral technical examples. Avoid first-person project statements."
+                system = developer_prompt(system, resolution.resolved_question or question,
+                                          qtype, analysis.requires_code, original=question,
+                                          followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
@@ -2290,9 +2303,14 @@ class LiveSession:
                 system, user_prompt, per_type_max, question=question,
                 analysis=analysis, resolution=resolution, qtype=qtype)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
-            system = developer_prompt(system, resolution.resolved_question or question,
-                                      qtype, analysis.requires_code, original=question,
-                                      followup=resolution.followup)
+            if rag_note == "portfolio":
+                system += "\nUse only the selected project evidence for implementation details. State gaps honestly."
+            else:
+                if qtype == "conceptual" and not analysis.project_related:
+                    system += "\nUse neutral technical examples. Avoid first-person project statements."
+                system = developer_prompt(system, resolution.resolved_question or question,
+                                          qtype, analysis.requires_code, original=question,
+                                          followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
@@ -2467,6 +2485,7 @@ class LiveSession:
 
         # ── Interview Listening Mode (Phase 5.4) ───────────────────────────
         if msg_type == "interview.focus":
+            self._portfolio = selected(payload.get("portfolio") if isinstance(payload, dict) else None)
             self._interview_brief = clean_brief(payload.get("brief") if isinstance(payload, dict) else None)
             return
         if msg_type == "mode.set":

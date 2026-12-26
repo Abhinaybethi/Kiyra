@@ -519,6 +519,18 @@ class SetupWizard:
         self._button(bar, "MERN example", self._fill_focus, pady=4).pack(side="left")
         self.focus_count = tk.Label(bar, text="0 / 800", bg=PANEL, fg=SECONDARY)
         self.focus_count.pack(side="right")
+        tk.Label(inner, text="Project references for this session (optional)", bg=PANEL,
+                 fg=SECONDARY, font=(FONT, _fs(9))).pack(anchor="w")
+        row = tk.Frame(inner, bg=PANEL)
+        row.pack(fill="x", pady=(0, 6))
+        self.project_flags = {}
+        for i, (key, label) in enumerate((("expense", "Expense Tracker"), ("chat", "Cove Group Chat"),
+                                         ("friday", "F.R.I.D.A.Y."), ("kiyra", "Kiyra"), ("clips", "Clips-Cuts"))):
+            flag = tk.BooleanVar(value=False)
+            self.project_flags[key] = flag
+            tk.Checkbutton(row, text=label, variable=flag, bg=PANEL, fg=PRIMARY,
+                           selectcolor=CARD, activebackground=PANEL, activeforeground=PRIMARY,
+                           font=(FONT, _fs(9))).grid(row=i // 3, column=i % 3, sticky="w", padx=(0, 12))
         box = tk.Frame(inner, bg=PANEL)
         box.pack(fill="both", expand=True)
         self.txt_focus = tk.Text(box, bg=CARD, fg=PRIMARY, insertbackground=PRIMARY,
@@ -1144,6 +1156,7 @@ class SetupWizard:
     def _finish(self):
         self.result = {
             "interview_brief": self._focus(),
+            "portfolio": [k for k, flag in getattr(self, "project_flags", {}).items() if flag.get()],
             "username": self.username,
             "job_description_id": self.job_description_id,
             "account": self.account,

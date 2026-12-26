@@ -240,6 +240,7 @@ class SettingUpdate(BaseModel):
 
 
 class AnswerSuggestionRequest(BaseModel):
+    portfolio: list[str] = Field(default_factory=list, max_length=5)
     interview_brief: str = Field(default="", max_length=800)
     question: str
     question_type: str = "unknown"
