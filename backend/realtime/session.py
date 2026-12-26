@@ -76,7 +76,7 @@ from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_
 from realtime.mern import developer_prompt
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
-from realtime.prompts import live_prose_request, realtime_system, qtype_for_question
+from realtime.prompts import answer_type, live_prose_request, realtime_system, sql_definition
 from realtime.transcription import final_stt_busy, transcribe_with_lock
 from realtime.transcript import (
     InterviewTranscriptBuffer,
@@ -1773,11 +1773,7 @@ class LiveSession:
         # Question-type routing: drives length target, RAG depth, temperature,
         # and output-token cap. Coding gets more tokens (code blocks), SQL gets
         # determinism (low temp), conceptual stays tight for speed.
-        qtype = qtype_for_question(resolution.resolved_question or question)
-        if analysis.intent in ("sql", "debugging", "behavioral"):
-            qtype = analysis.intent
-        elif analysis.requires_code and qtype == "conceptual":
-            qtype = "coding"
+        qtype = answer_type(resolution.resolved_question or question, analysis)
         analysis.qtype = qtype  # surface to UI / logs
         per_type_max = settings.answer_max_tokens_by_type.get(
             qtype, settings.answer_max_tokens)
@@ -1884,7 +1880,8 @@ class LiveSession:
             perf.mark("llm_request")
             llm_call_t = time.monotonic()
             metrics = {}
-            stream = await self.provider.complete(
+            stream = await self._answer_stream(
+                sql_definition(question) if not note and source != "screenshot" else "",
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -2167,6 +2164,16 @@ class LiveSession:
     # Speculative generation (buffered until validated; never shown early)
     # ────────────────────────────────────────────────────────────────────────
 
+    async def _answer_stream(self, direct, *args, **kwargs):
+        if not direct:
+            return await self.provider.complete(*args, **kwargs)
+
+        async def lines():
+            for line in direct.splitlines(keepends=True):
+                yield line
+
+        return lines()
+
     async def _drain(self, stream, q: asyncio.Queue, end_sentinel):
         """Pump provider tokens into a queue; signal end; never blocks callers.
         Draining into a queue (instead of awaiting the generator directly) keeps
@@ -2231,11 +2238,7 @@ class LiveSession:
             self._last_analysis = analysis
 
         # Question-type routing for speculative path too.
-        qtype = qtype_for_question(resolution.resolved_question or question)
-        if analysis.intent in ("sql", "debugging", "behavioral"):
-            qtype = analysis.intent
-        elif analysis.requires_code and qtype == "conceptual":
-            qtype = "coding"
+        qtype = answer_type(resolution.resolved_question or question, analysis)
         analysis.qtype = qtype
         per_type_top_k = settings.realtime_top_k_by_type.get(
             qtype, settings.realtime_top_k)
@@ -2318,7 +2321,8 @@ class LiveSession:
             spec_perf.mark("llm_request")
             llm_call_t = time.monotonic()
             metrics = {}
-            stream = await self.provider.complete(
+            stream = await self._answer_stream(
+                sql_definition(question),
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},

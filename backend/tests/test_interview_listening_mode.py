@@ -1300,3 +1300,28 @@ async def test_selected_portfolio_reaches_provider(monkeypatch):
     assert "SQLite" in calls[2][-1]["content"] and "Cashfree" not in calls[2][-1]["content"]
     assert "Selected repository facts" not in calls[3][-1]["content"]
     assert "neutral technical examples" in calls[3][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_sql_definition_after_project_has_no_personal_claims(monkeypatch):
+    sess = make_session()
+    monkeypatch.setattr(session_mod, "retrieve_context_sync",
+                        lambda *a, **k: ("React MongoDB expense splitting", {}))
+    for question in ("Explain my expense tracker", "what is sql ."):
+        await sess._handle_text_message(json.dumps({"type": "turn.send", "payload": {"text": question}}))
+        await asyncio.wait_for(sess._answer_task, timeout=5)
+    answer = payloads(sess.ws, EventType.ANSWER_GENERATED.value)[-1]["answer"]
+    assert "Structured Query Language" in answer and "SELECT name" in answer
+    assert "MongoDB" not in answer and "I built" not in answer
+
+
+def test_sql_concepts_and_tasks_are_distinct():
+    from realtime.prompts import answer_type, sql_definition
+    from realtime.question_analyzer import analyze_question
+    for q in ("What is SQL?", "Explain SQL indexes", "Explain SQL joins"):
+        assert answer_type(q, analyze_question(q)) == "conceptual"
+    for q in ("Write a SQL query to find duplicate emails", "Give me a SQL query"):
+        assert answer_type(q, analyze_question(q)) == "sql"
+        assert not sql_definition(q)
+    assert sql_definition("What is S Q L?")
+    assert not sql_definition("What is SQL injection?")

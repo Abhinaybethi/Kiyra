@@ -511,7 +511,9 @@ def _answer_requirements(analysis=None) -> str:
     end with the mode's explicit length rule.
     """
     intent = getattr(analysis, "intent", "") or "" if analysis is not None else ""
-    if intent in ("technical_concept", "general"):
+    if intent in ("technical_concept", "general") or (
+            getattr(analysis, "question_type", "") == "sql_concept"
+            and not getattr(analysis, "project_related", False)):
         block = _ANSWER_REQUIREMENTS_GENERAL
     else:
         block = _ANSWER_REQUIREMENTS

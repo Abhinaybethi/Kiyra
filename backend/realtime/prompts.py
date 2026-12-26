@@ -151,6 +151,12 @@ def _coding_system_override(qtype: str = "coding") -> str:
 
 def live_prose_request(system, user, cap, *, question, analysis, resolution, qtype):
     """Limit simple, self-contained definitions only. Keep full context for projects."""
+    if (qtype == "conceptual" and getattr(analysis, "question_type", "") == "sql_concept"
+            and not analysis.requires_code and not analysis.project_related and not resolution.followup
+            and not re.search(r"\b(my|our|your|you|project|resume|experience|detailed|depth)\b", question, re.I)):
+        return ("Answer the SQL concept directly in neutral language. Give one short definition, "
+                "one explanation and one relevant example on separate lines. No personal claims. "
+                "Only discuss tuning or edge cases if asked.", question, min(cap, 150))
     if (qtype != "conceptual" or analysis.requires_code or analysis.project_related
             or analysis.intent not in ("technical_concept", "general")):
         return system, user, cap
@@ -255,3 +261,26 @@ def qtype_for_question(question: str) -> str:
         return "behavioral"
 
     return "conceptual"
+
+
+def answer_type(question, analysis):
+    """A language mention alone must never select the SQL query template."""
+    kind = qtype_for_question(question)
+    if analysis.intent == "sql":
+        if analysis.requires_code or kind == "sql":
+            return "sql"
+        return "conceptual"
+    if analysis.intent in ("debugging", "behavioral"):
+        return analysis.intent
+    return "coding" if analysis.requires_code and kind == "conceptual" else kind
+
+
+def sql_definition(question):
+    """Only exact bare definitions. Never swallow a follow-up or a query task."""
+    if re.fullmatch(r"\s*(?:what is|what['’]s|define|explain)\s+s\s*q\s*l[\s?.!]*",
+                    question, re.I):
+        return ("Definition\nSQL stands for Structured Query Language.\n"
+                "It is used to define, read and modify data in relational databases.\n\n"
+                "Example\nSELECT name FROM users WHERE active = 1;\n"
+                "This returns the names of users whose active flag is 1.")
+    return ""

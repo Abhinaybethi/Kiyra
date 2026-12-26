@@ -187,6 +187,10 @@ async def suggest_answer(data: AnswerSuggestionRequest, db: Session = Depends(ge
     """Generate an AI answer suggestion for any question (standalone endpoint)."""
     from realtime.interview_brief import with_brief
     from realtime.portfolio import evidence
+    from realtime.prompts import sql_definition
+    direct = sql_definition(data.question)
+    if direct:
+        return AnswerSuggestionResponse(answer=direct, model_used="local-reference")
     facts = evidence(data.portfolio, data.question)
     question = with_brief(data.question, data.interview_brief)
     if facts:
