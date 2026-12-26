@@ -149,14 +149,22 @@ def _coding_system_override(qtype: str = "coding") -> str:
     )
 
 
+_DEFINITION_GUIDE = (
+    "Use the headings Definition, Working Mechanism and Example on separate lines. "
+    "Define the term directly in one sentence. Give two or three distinct details about "
+    "how it works and why it matters. Put each sentence on a new line. "
+    "Give one concrete example and explain its result. Use a short snippet only if useful. "
+    "Aim for 60-90 words. No personal claims, question echo or closing summary."
+)
+
+
 def live_prose_request(system, user, cap, *, question, analysis, resolution, qtype):
     """Limit simple, self-contained definitions only. Keep full context for projects."""
     if (qtype == "conceptual" and getattr(analysis, "question_type", "") == "sql_concept"
             and not analysis.requires_code and not analysis.project_related and not resolution.followup
             and not re.search(r"\b(my|our|your|you|project|resume|experience|detailed|depth)\b", question, re.I)):
-        return ("Answer the SQL concept directly in neutral language. Give one short definition, "
-                "one explanation and one relevant example on separate lines. No personal claims. "
-                "Only discuss tuning or edge cases if asked.", question, min(cap, 150))
+        return (_DEFINITION_GUIDE + " Only discuss SQL tuning or edge cases if asked.",
+                question, min(cap, 190))
     if (qtype != "conceptual" or analysis.requires_code or analysis.project_related
             or analysis.intent not in ("technical_concept", "general")):
         return system, user, cap
@@ -189,25 +197,22 @@ def live_prose_request(system, user, cap, *, question, analysis, resolution, qty
                     resolution.resolved_question, min(cap, 96))
         return system, user, cap
     if re.fullmatch(r"(?:what is|what's|define|explain)\s+(?:the )?(?:pm\s*2|p m two|pm two)", text, re.I):
-        return ("In two sentences define PM2 as a process manager for Node.js. "
+        return (_DEFINITION_GUIDE + " Define PM2 as a process manager for Node.js. "
                 "Explain monitoring and automatic restarts after a crash. "
                 "A restart does not fix the underlying bug. No personal claims.",
-                "What is PM2?", min(cap, 96))
+                "What is PM2?", min(cap, 190))
     # The list parser intentionally skips single terms. Normalize only
     # standalone definition requests, after the context and follow-up guards.
     if re.fullmatch(r"(?:what is|what's|define|explain)\s+(?:(?:a|an|the)\s+)?"
                     r"(?:nginx|nigex|ngnix|ngix|engine x)", text, re.I):
-        return ("Define Nginx in two short sentences, at most 40 words. "
+        return (_DEFINITION_GUIDE + " Define Nginx. "
                 "Use these facts: Nginx is a web server and reverse proxy. "
                 "It can serve static files or forward requests to an application server. "
-                "Plain prose only, no headings, code or personal claims.",
-                "What is Nginx?", min(cap, 96))
+                "Trace one API request through the proxy.",
+                "What is Nginx?", min(cap, 190))
     if (re.fullmatch(r"(?:what is|what's|define|explain) [\w.+#-]+(?: [\w.+#-]+){0,4}", text, re.I)
             and not re.search(r"\b(and|or|how|why|when|vs|versus|with|between)\b", text, re.I)):
-        return ("Define the term directly in one short sentence. On a new line explain how it works. "
-                "On the next line give one concrete example. At most 50 words. "
-                "Plain prose only. No code, headings, personal claims or question echo.",
-                question, min(cap, 96))
+        return _DEFINITION_GUIDE, question, min(cap, 190)
     return system, user, cap
 
 
@@ -280,7 +285,11 @@ def sql_definition(question):
     if re.fullmatch(r"\s*(?:what is|what['’]s|define|explain)\s+s\s*q\s*l[\s?.!]*",
                     question, re.I):
         return ("Definition\nSQL stands for Structured Query Language.\n"
-                "It is used to define, read and modify data in relational databases.\n\n"
+                "It is a language for working with relational databases such as MySQL and PostgreSQL.\n\n"
+                "Working Mechanism\nTables organize data into rows and columns.\n"
+                "SELECT reads data, while INSERT, UPDATE and DELETE change it.\n"
+                "WHERE filters rows and JOIN combines related data from multiple tables.\n\n"
                 "Example\nSELECT name FROM users WHERE active = 1;\n"
-                "This returns the names of users whose active flag is 1.")
+                "This query reads the name column and includes only active users.\n"
+                "If Asha is active and Ravi is inactive, the result contains only Asha.")
     return ""

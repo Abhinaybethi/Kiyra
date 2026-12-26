@@ -193,8 +193,8 @@ def test_live_prose_budgets():
     def prompt(q, kind="conceptual"):
         return live_prose_request("full", "context", 810, question=q,
                                   analysis=analyze_question(q), resolution=memory.resolve(q), qtype=kind)
-    assert prompt("What is JavaScript?")[2] == 96
-    assert prompt("Explain middleware in Express.")[2] == 96
+    assert prompt("What is JavaScript?")[2] == 190
+    assert prompt("Explain middleware in Express.")[2] == 190
     assert prompt("What is Node.js and Express.js?")[2] == 160
     assert prompt("What is curring and throtlling?")[2] == 160
     memory.record_turn(Turn("What is curring and throtlling?", "Two techniques."))

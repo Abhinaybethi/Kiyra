@@ -98,7 +98,7 @@ def developer_prompt(system, question, qtype, requires_code, *, original="", fol
     request = original or question
     if not requires_code:
         system += ("\nLead with the direct answer in one sentence. Put each following sentence on its own line. "
-                   "For a simple concept, give one mechanism and one concrete example, then stop. "
+                   "For a definition, add two useful details and a concrete example with its result. "
                    "Prefer MERN examples when relevant. Respect explicitly named technologies and requested depth.")
         if followup and re.search(r"\b(example|scenario|illustrate|show me)\b", request, re.I):
             system += ("\nStart with the example itself. Reuse the previous entities. "
