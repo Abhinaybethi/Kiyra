@@ -74,6 +74,7 @@ from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
 from realtime.mern import developer_prompt
+from realtime.interview_turn import check_usage, focus, route_experience, task_prompt
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
 from realtime.prompts import answer_type, live_prose_request, realtime_system, sql_definition
@@ -1753,6 +1754,8 @@ class LiveSession:
             perf = PerformanceTracker(request_id=request_id)
         else:
             perf.request_id = request_id
+        original_question = question
+        question = focus(question) if not note and source != "screenshot" else question
         try:
             resolution = self._get_memory().resolve(question)
         except Exception:
@@ -1773,6 +1776,7 @@ class LiveSession:
         # Question-type routing: drives length target, RAG depth, temperature,
         # and output-token cap. Coding gets more tokens (code blocks), SQL gets
         # determinism (low temp), conceptual stays tight for speed.
+        route_experience(question, analysis)
         qtype = answer_type(resolution.resolved_question or question, analysis)
         analysis.qtype = qtype  # surface to UI / logs
         per_type_max = settings.answer_max_tokens_by_type.get(
@@ -1871,6 +1875,7 @@ class LiveSession:
                                           qtype, analysis.requires_code, original=question,
                                           followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
+            system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
 
@@ -1892,6 +1897,7 @@ class LiveSession:
                 request_id=request_id,
                 **({"stream_metrics": metrics} if getattr(self.provider, "provider_label", "") == "bonsai" else {}),
             )
+            stream = check_usage(stream, question, (project_evidence or "") + "\n" + (context or ""))
             perf.span("llm_request_ms", llm_call_t)
 
             self._set_state(RealtimeState.STREAMING_ANSWER)
@@ -2037,7 +2043,7 @@ class LiveSession:
                 % (latency["stt_ms"], latency["detect_ms"], latency["rag_ms"],
                    latency["llm_ttft_ms"], latency["total_ms"])
             )
-            self._last_resolved_topic = self._record_turn(question, answer, resolution)
+            self._last_resolved_topic = self._record_turn(original_question, answer, resolution)
             perf.log()
 
             await self.send(EventType.ANSWER_GENERATED, {
@@ -2221,6 +2227,8 @@ class LiveSession:
         first_token_at: Optional[float] = None
         spec_perf = PerformanceTracker(request_id=request_id)
         self._spec_perf = spec_perf
+        original_question = question
+        question = focus(question)
         try:
             resolution = self._get_memory().resolve(question)
         except Exception:
@@ -2238,6 +2246,7 @@ class LiveSession:
             self._last_analysis = analysis
 
         # Question-type routing for speculative path too.
+        route_experience(question, analysis)
         qtype = answer_type(resolution.resolved_question or question, analysis)
         analysis.qtype = qtype
         per_type_top_k = settings.realtime_top_k_by_type.get(
@@ -2315,6 +2324,7 @@ class LiveSession:
                                           qtype, analysis.requires_code, original=question,
                                           followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
+            system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
@@ -2333,6 +2343,7 @@ class LiveSession:
                 request_id=request_id,
                 **({"stream_metrics": metrics} if getattr(self.provider, "provider_label", "") == "bonsai" else {}),
             )
+            stream = check_usage(stream, question, (project_evidence or "") + "\n" + (context or ""))
             spec_perf.span("llm_request_ms", llm_call_t)
             self._set_state(RealtimeState.STREAMING_ANSWER)
 
@@ -2434,7 +2445,7 @@ class LiveSession:
                     "spec_similarity": self._spec_similarity,
                 })
                 self._record_turn(
-                    self._spec_final_question or question, answer, resolution)
+                    self._spec_final_question or original_question, answer, resolution)
                 self._report_perf(spec_perf)
             else:
                 print("[SPEC] abandoned-silently (never shown) q=%r" % question[:60])

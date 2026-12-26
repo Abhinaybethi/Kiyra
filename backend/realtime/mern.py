@@ -23,6 +23,15 @@ def spoken_terms(text):
 _PROFILE_LINK = r"\b(hasone|belongsto)\b|\bbelongs\("
 
 _NOTES = (
+    (r"\b(?:error[ -]handling middleware|error middleware|error handler)\b",
+     "Express recognizes an error handler by all four parameters in this order: "
+     "(err, req, res, next). Register it after routes. next(err) forwards errors."),
+    (r"\b(?:inner join|left join)\b",
+     "INNER JOIN keeps matching pairs. LEFT JOIN also keeps unmatched left rows with NULLs "
+     "on the right. Example: customers without orders appear only in the left join."),
+    (r"\broute parameters?\b",
+     "In GET /users/7?active=true with route /users/:id, req.params.id is '7' and req.query.active is 'true'."),
+
     (_PROFILE_LINK,
      "Sequelize uses belongsTo(). The difference is where the foreign key lives. "
      "User.hasOne(Profile, { foreignKey: 'userId' }) puts it on the target Profile. "

@@ -1329,3 +1329,24 @@ def test_sql_concepts_and_tasks_are_distinct():
         assert not sql_definition(q)
     assert sql_definition("What is S Q L?")
     assert not sql_definition("What is SQL injection?")
+
+
+@pytest.mark.asyncio
+async def test_interviewer_feedback_is_not_the_next_task(monkeypatch):
+    calls = []
+
+    class Capture(FakeProvider):
+        async def complete(self, messages, **kwargs):
+            calls.append(messages)
+            return await super().complete(messages, **kwargs)
+
+    sess = make_session(provider=Capture())
+    monkeypatch.setattr(session_mod, "retrieve_context_sync", lambda *args, **kw: ("", {}))
+    for q in ("Nice answer about SQL joins. Next question. What are the four parameters of error handling middleware in Express?",
+              "Did you actually build an evaluation set or run comparisons yourself?"):
+        await sess._handle_text_message(json.dumps({"type": "turn.send", "payload": {"text": q}}))
+        await asyncio.wait_for(sess._answer_task, timeout=5)
+    assert "(err, req, res, next)" in calls[0][0]["content"]
+    assert "Nice answer" not in calls[0][1]["content"]
+    assert "No sample code" in calls[1][0]["content"]
+    assert "CODING QUESTION OVERRIDE" not in calls[1][0]["content"]
