@@ -1350,3 +1350,25 @@ async def test_interviewer_feedback_is_not_the_next_task(monkeypatch):
     assert "Nice answer" not in calls[0][1]["content"]
     assert "No sample code" in calls[1][0]["content"]
     assert "CODING QUESTION OVERRIDE" not in calls[1][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_new_framework_question_after_express(monkeypatch):
+    calls = []
+
+    class RecordingProvider(FakeProvider):
+        async def complete(self, messages, **kwargs):
+            calls.append(messages)
+            return await super().complete(messages, **kwargs)
+
+    sess = make_session(provider=RecordingProvider())
+    monkeypatch.setattr(session_mod, "retrieve_context_sync",
+                        lambda *a, **k: ("StaleProject", {}))
+    for question in ("Explain Express middleware", "How does Django middleware process a response?"):
+        await sess._handle_text_message(json.dumps(
+            {"type": "turn.send", "payload": {"text": question}}))
+        await asyncio.wait_for(sess._answer_task, timeout=5)
+    prompt = "\n".join(m["content"] for m in calls[-1])
+    assert question in prompt
+    assert "Express middleware" not in prompt
+    assert "StaleProject" not in prompt

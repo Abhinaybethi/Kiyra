@@ -74,10 +74,10 @@ from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
 from realtime.mern import developer_prompt
-from realtime.interview_turn import check_usage, focus, route_experience, task_prompt
+from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
-from realtime.prompts import answer_type, live_prose_request, realtime_system, sql_definition
+from realtime.prompts import answer_type, realtime_system, sql_definition
 from realtime.transcription import final_stt_busy, transcribe_with_lock
 from realtime.transcript import (
     InterviewTranscriptBuffer,
@@ -1860,7 +1860,7 @@ class LiveSession:
                 qtype=qtype,
             )
             if not note and source != "screenshot":
-                system, user_prompt, per_type_max = live_prose_request(
+                system, user_prompt, per_type_max = technical_request(
                     system, user_prompt, per_type_max, question=question,
                     analysis=analysis, resolution=resolution, qtype=qtype)
             if note:
@@ -2311,7 +2311,7 @@ class LiveSession:
                 project_evidence=project_evidence or None,
                 qtype=qtype,
             )
-            system, user_prompt, per_type_max = live_prose_request(
+            system, user_prompt, per_type_max = technical_request(
                 system, user_prompt, per_type_max, question=question,
                 analysis=analysis, resolution=resolution, qtype=qtype)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))

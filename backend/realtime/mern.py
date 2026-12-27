@@ -108,7 +108,7 @@ def developer_prompt(system, question, qtype, requires_code, *, original="", fol
     if not requires_code:
         system += ("\nLead with the direct answer in one sentence. Put each following sentence on its own line. "
                    "For a definition, add two useful details and a concrete example with its result. "
-                   "Prefer MERN examples when relevant. Respect explicitly named technologies and requested depth.")
+                   "Respect explicitly named technologies and requested depth.")
         if followup and re.search(r"\b(example|scenario|illustrate|show me)\b", request, re.I):
             system += ("\nStart with the example itself. Reuse the previous entities. "
                        "Show a specific input, action and result without repeating the definition.")
@@ -117,6 +117,11 @@ def developer_prompt(system, question, qtype, requires_code, *, original="", fol
                        "example and explain when to choose each. Omit the recap.")
         elif re.search(r"^\s*(why|what happens if)\b", request, re.I):
             system += "\nStart with the cause or consequence, then explain the mechanism."
+    # Mixed-stack comparisons need both sides, not a single-stack example.
+    if re.search(r"\b(django|flask|fastapi|starlette|python|asyncio|spring|java|"
+                 r"redux|laravel|rails|asp\.net|go|rust|kafka|nestjs|koa|fastify)\b",
+                 question, re.I):
+        notes = []
     if notes:
         system += "\nRelevant reference facts for examples only, never personal history:\n" + "\n".join(notes[:2])
     return system

@@ -42,3 +42,25 @@ def test_explicit_code_is_preserved():
     assert a.requires_code and a.intent == "coding"
     route_experience("Did you actually build a regression suite?", a)
     assert not a.requires_code and a.intent == "behavioral"
+
+
+def test_unseen_scenario_and_context_guards():
+    from realtime.interview_turn import technical_request
+    a = SimpleNamespace(requires_code=False, project_related=False, intent="general")
+    r = SimpleNamespace(followup=False, referent="queue")
+    q = "Why can queue retries produce duplicates? How would you verify a fix?"
+    def build(question):
+        return technical_request("", "old context", 320, question=question,
+                                 analysis=a, resolution=r, qtype="conceptual")
+    system, user, _ = build(q)
+    assert q in user and "old context" not in user
+    assert "verify" in system and "false premises" in system
+    assert build("How did you handle retries?")[1] == "old context"
+    r.followup = True
+    assert build("How does it work?")[1] == "old context"
+
+
+def test_unrelated_comparison_skips_model_evaluation():
+    a = SimpleNamespace(requires_code=False)
+    system, _ = task_prompt("", "", "How does comparison work in Python?", a)
+    assert "held-out" not in system

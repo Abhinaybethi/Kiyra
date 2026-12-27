@@ -74,14 +74,15 @@ def task_prompt(system, user, question, analysis):
                      "prompt and model versions, retrieved document IDs, tool status and output checks. "
                      "Alert on empty answers and failed quality checks. Compare a failing trace with a good one, "
                      "isolate the first divergence, replay sanitized inputs and verify the fix on regression cases.")
-    if re.search(r"\b(?:eval\w*|comparisons?|got better)\b", question, re.I):
+    if (re.search(r"\b(?:eval\w*|comparisons?|got better)\b", question, re.I)
+            and re.search(r"\b(?:models?|agents?|llms?|prompts?|answers?|test set|evals?|evaluation setup)\b", question, re.I)):
         rules.append("Separate tests actually run from a proposed evaluation. Distinguish unit test "
                      "pass counts from answer quality. Compare baseline and candidate on identical held-out "
                      "cases, score task success and inspect regressions.")
     if not rules:
         return system, user
     return (system + "\n" + "\n".join(rules),
-            user + "\n\nCurrent task (cover every clause):\n" + question)
+            user if user.rstrip().endswith(question) else user + "\n\nCurrent task (cover every clause):\n" + question)
 
 
 _COUNT = re.compile(
@@ -110,3 +111,30 @@ def _verified_count(sentence, evidence):
     if any(" ".join(m.group().lower().split()) not in evidence for m in _COUNT.finditer(sentence)):
         return "The available project records do not verify a user count.\n"
     return sentence
+
+
+def technical_request(system, user, cap, *, question, analysis, resolution, qtype):
+    """Share context selection between speculative and submitted questions."""
+    from realtime.prompts import live_prose_request
+    result = live_prose_request(system, user, cap, question=question, analysis=analysis,
+                                resolution=resolution, qtype=qtype)
+    if (qtype != "conceptual" or analysis.requires_code or analysis.project_related
+            or analysis.intent not in {"technical_concept", "general"}
+            or resolution.followup or personal(question)
+            or re.search(r"\b(my|our|your|previous|earlier|above|resume|experience|"
+                         r"project|discussed|mentioned|did you|have you)\b", question, re.I)):
+        return result
+    system, prompt, limit = result
+    # Keep specialized rewrites (e.g. normalized lists of topics).
+    if prompt == user:
+        prompt = "CURRENT QUESTION:\n" + question
+    system += ("\nFollow the named technology and constraints over interview preferences. "
+               "Correct false premises first. If a missing detail changes the answer, ask one "
+               "specific clarification. Never invent an API, metric or personal experience. "
+               "Address every requested part in order, including constraints at the end.")
+    if re.search(r"\b(debug|diagnose|troubleshoot|fails?|failing|duplicates?|timeouts?)\b", question, re.I):
+        system += (" Separate observed symptoms from possible causes. Give a discriminating "
+                   "check, a targeted fix and a way to verify it.")
+    elif re.search(r"\bhow (does|do|can|would|to)\b", question, re.I):
+        system += " Explain the mechanism in ordered steps with one concrete input and outcome."
+    return system, prompt, limit
