@@ -106,16 +106,19 @@ def _parse_result(result) -> dict:
     }
 
 
-def extract_text(image_bytes: bytes) -> dict:
-    """OCR an image. Returns extracted text + metadata.
+def _merged(text):
+    # Long runs of lowercase prose, excluding identifiers and URLs.
+    return len(re.findall(r"(?<![\w./])[A-Z]?[a-z]{19,}(?![\w./])", text))
 
-    Tries the raw capture first; if the detector finds nothing, retries once on
-    a contrast-equalized copy so low-contrast / washed-out (dark theme, HDR)
-    screenshots do not fail with a false "No text detected". Raises
-    RuntimeError when OCR is unavailable, the image cannot be decoded, or no
-    text is found even after enhancement — callers surface that as a
-    recoverable error.
-    """
+
+def _quality(parsed):
+    text = parsed["text"]
+    return (parsed["avg_confidence"] - 0.15 * min(3, _merged(text))
+            + 0.01 * min(15, len(text.split())))
+
+
+def extract_text(image_bytes: bytes) -> dict:
+    """Retry empty, low-confidence or fused text once, retaining the better read."""
     engine = _get_engine()
     if engine is None:
         raise RuntimeError(
@@ -129,12 +132,20 @@ def extract_text(image_bytes: bytes) -> dict:
     # RapidOCR consumes a numpy image; run on CPU and normalize output shapes.
     result, _elapse = engine(img)
     parsed = _parse_result(result)
-    if not parsed:
+    if not parsed or parsed["avg_confidence"] < 0.80 or _merged(parsed["text"]):
         try:
-            result, _elapse = engine(_contrast_enhanced(img))
+            import cv2
+            enhanced = _contrast_enhanced(img)
+            if max(img.shape[:2]) <= 1600:
+                enhanced = cv2.resize(enhanced, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            result, _ = engine(enhanced)
+            alt = _parse_result(result)
         except Exception:
-            result = None
-        parsed = _parse_result(result)
+            alt = {}
+        if alt and (not parsed or (
+                len(re.sub(r"\s", "", alt["text"])) >= 0.85 * len(re.sub(r"\s", "", parsed["text"]))
+                and _quality(alt) > _quality(parsed))):
+            parsed = alt
 
     if not parsed:
         raise RuntimeError("No text detected in the image (OCR returned empty).")
@@ -142,23 +153,20 @@ def extract_text(image_bytes: bytes) -> dict:
 
 
 def extract_question(text: str) -> str:
-    """Pull the first question-like sentence from OCR'd text, else return text.
-
-    OCR engines often return ONE box per word, so the joined text is
-    newline-separated words ("Write\\nNode.js\\na\\nprogram..."). Flatten first,
-    then look for the question sentence — otherwise the analyzer would receive
-    a newline-smashed question that degrades Bonsai's answer format.
-    """
-    if not text:
+    """Keep the scenario, all clauses, examples and constraints together."""
+    lines = [line.rstrip() for line in (text or "").splitlines() if line.strip()]
+    if not lines:
         return ""
-    flat = re.sub(r"\s+", " ", text.strip())
-    if not flat:
-        return ""
-    if flat.endswith("?") and len(flat) > 4:
-        return flat
-    sentences = re.split(r"(?<=[.!?])\s+", flat)
-    sentence = next(
-        (s.strip() for s in sentences if s.strip().endswith("?") and len(s.strip()) > 4),
-        None,
-    )
-    return sentence or flat[:400]
+    # Remove only unambiguous edge controls. Never strip tokens inside code.
+    controls = re.compile(r"(?:submit answer|next question|previous question|run code|"
+                          r"question \d+ (?:of|/) \d+|time left[: ]+[\d:]+)", re.I)
+    first, end = 0, len(lines)
+    while first < end and controls.fullmatch(lines[first].strip()):
+        first += 1
+    while end > first and controls.fullmatch(lines[end-1].strip()):
+        end -= 1
+    body = "\n".join(lines[first:end])
+    if looks_like_code(body) or re.search(
+            r"(?im)^\s*(?:[A-D][.)]\s|(?:input|output|constraints|example\s*\d*)\s*:|```)", body):
+        return body
+    return re.sub(r"\s+", " ", body).strip()
