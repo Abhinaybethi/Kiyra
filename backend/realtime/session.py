@@ -75,6 +75,7 @@ from realtime.perf import PerformanceTracker
 from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
 from realtime.mern import developer_prompt
 from realtime.coding_tasks import reference
+from realtime.answer_scope import direct, guide, normalize_terms, scoped_type
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
@@ -1756,6 +1757,7 @@ class LiveSession:
         else:
             perf.request_id = request_id
         original_question = question
+        question = normalize_terms(question)
         question = focus(question) if not note and source != "screenshot" else question
         try:
             resolution = self._get_memory().resolve(question)
@@ -1779,6 +1781,7 @@ class LiveSession:
         # determinism (low temp), conceptual stays tight for speed.
         route_experience(question, analysis)
         qtype = answer_type(resolution.resolved_question or question, analysis)
+        qtype = scoped_type(question, analysis, qtype)
         analysis.qtype = qtype  # surface to UI / logs
         per_type_max = settings.answer_max_tokens_by_type.get(
             qtype, settings.answer_max_tokens)
@@ -1866,7 +1869,6 @@ class LiveSession:
                     analysis=analysis, resolution=resolution, qtype=qtype)
             if note:
                 user_prompt = f"{user_prompt}\n\n{note}"
-            user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             if rag_note == "portfolio":
                 system += "\nUse only the selected project evidence for implementation details. State gaps honestly."
             else:
@@ -1877,6 +1879,8 @@ class LiveSession:
                                           followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
             system, user_prompt = task_prompt(system, user_prompt, question, analysis)
+            system, user_prompt = guide(system, user_prompt, question, analysis)
+            user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
 
@@ -1887,7 +1891,7 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             stream = await self._answer_stream(
-                (sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
+                (direct(question) or sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -2229,6 +2233,7 @@ class LiveSession:
         spec_perf = PerformanceTracker(request_id=request_id)
         self._spec_perf = spec_perf
         original_question = question
+        question = normalize_terms(question)
         question = focus(question)
         try:
             resolution = self._get_memory().resolve(question)
@@ -2249,6 +2254,7 @@ class LiveSession:
         # Question-type routing for speculative path too.
         route_experience(question, analysis)
         qtype = answer_type(resolution.resolved_question or question, analysis)
+        qtype = scoped_type(question, analysis, qtype)
         analysis.qtype = qtype
         per_type_top_k = settings.realtime_top_k_by_type.get(
             qtype, settings.realtime_top_k)
@@ -2315,7 +2321,6 @@ class LiveSession:
             system, user_prompt, per_type_max = technical_request(
                 system, user_prompt, per_type_max, question=question,
                 analysis=analysis, resolution=resolution, qtype=qtype)
-            user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             if rag_note == "portfolio":
                 system += "\nUse only the selected project evidence for implementation details. State gaps honestly."
             else:
@@ -2326,6 +2331,8 @@ class LiveSession:
                                           followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
             system, user_prompt = task_prompt(system, user_prompt, question, analysis)
+            system, user_prompt = guide(system, user_prompt, question, analysis)
+            user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
@@ -2333,7 +2340,7 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             stream = await self._answer_stream(
-                sql_definition(question) or reference(question),
+                direct(question) or sql_definition(question) or reference(question),
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
