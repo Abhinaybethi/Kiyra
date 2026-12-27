@@ -48,11 +48,6 @@ def _has_any(haystack: str, phrases) -> bool:
 # ── Language & framework tables ──────────────────────────────────────────────
 # (matcher seen in the RAW lowercased text, language, canonical framework).
 _COMPOUND = [
-    ("node.js", "javascript", "node.js"),
-    ("nodejs", "javascript", "node.js"),
-    ("express.js", "javascript", "express"),
-    ("expressjs", "javascript", "express"),
-    ("express", "javascript", "express"),
     ("next.js", "react", "next.js"),
     ("nextjs", "react", "next.js"),
     ("django", "python", "django"),
@@ -86,6 +81,12 @@ def _detect_language_framework(text: str) -> tuple[str, str]:
     """Return (language, framework); both '' when nothing is detected."""
     raw = (text or "").lower()
     norm = _norm(raw)
+    # Express is the more specific target when both it and Node are named.
+    express = re.search(r"\bexpress(?:\.?js)?\b", raw)
+    node = re.search(r"\bnode[. ]?js\b", raw)
+    if express or node:
+        lang = "typescript" if re.search(r"\b(?:typescript|ts)\b", raw) else "javascript"
+        return lang, "express" if express else "node.js"
     # Compound tokens first (they carry both language and framework).
     for matcher, lang, fw in _COMPOUND:
         if matcher in raw:
@@ -462,6 +463,13 @@ def analyze_question(
     # Check for "write an" / "write a" patterns explicitly for coding classification
     writes_code = _has(raw, "write an") or _has(raw, "write a")
     strong_coding = _has_any(raw, _STRONG_CODING) or writes_code
+    if framework in {"express", "node.js"} and re.search(
+            r"^(?:please |(?:can|could|would) you (?:please )?)?"
+            r"(?:write|create|build|implement|generate|show|give|make|develop)\b"
+            r"[^?]*\b(?:middleware|routes?|router|endpoints?|handlers?|server|"
+            r"apis?|crud|controller|functions?|streams?|script|program|code|"
+            r"(?:get|post|put|patch|delete)\s+/)", raw):
+        strong_coding = True
     weak_coding = _has_any(raw, _WEAK_CODING)
     debugging = _has_any(raw, _DEBUG_PHRASES)
     technical = _has_any(raw, _TECH_CONCEPT_PHRASES)
@@ -613,12 +621,19 @@ def analyze_question(
 def _language_specific_block(analysis: QuestionAnalysis) -> str:
     lang = (analysis.language or "").lower()
     fw = (analysis.framework or "").lower()
+    if fw in {"express", "node.js"} and lang in {"javascript", "typescript"}:
+        runtime = "TypeScript" if lang == "typescript" else "JavaScript"
+        note = (f"Language note: use {runtime} compatible with Node.js. "
+                "Keep imports consistent. Include dependencies and run instructions. "
+                "Respect requested signatures and scope. Handle asynchronous errors. ")
+        if fw == "express":
+            return note + (
+                "Use Express. Preserve the HTTP method, path, field names and status codes. "
+                "For JSON bodies register express.json() before routes. Validate inputs. "
+                "Return after sending a response or calling next(). Forward errors with next(err). "
+                "Show a sample request, expected status and body, and one invalid case.")
+        return note + "Prefer Node.js built-in APIs unless asked otherwise. Avoid browser-only APIs."
     if lang == "javascript":
-        if fw.startswith("node"):
-            return ("Language note: use JavaScript compatible with Node.js. "
-                    "Prefer Node.js built-in APIs unless the question asks "
-                    "for another library. Provide runnable code. Do not use "
-                    "browser-only APIs.")
         return ("Language note: use JavaScript with the runtime the question "
                 "implies (Node.js unless browser APIs are being discussed).")
     if lang == "python":

@@ -217,3 +217,23 @@ def test_analysis_to_dict_shape():
     }
     assert d["intent"] == "coding"
     assert d["requires_code"] is True
+
+def test_express_implementation_requests():
+    for question in ("Build an Express POST /expenses endpoint",
+                     "Write Express middleware to validate a token",
+                     "Can you implement Node.js Express GET /users/:id?",
+                     "Show an Express route in TypeScript"):
+        a = analyze_question(question)
+        assert a.requires_code and a.framework == "express", question
+        assert a.language == ("typescript" if "TypeScript" in question else "javascript")
+        prompt = coding_prompt_block(a)
+        assert "next(err)" in prompt and "sample request" in prompt
+
+
+def test_node_runtime_and_explanation_boundary():
+    a = analyze_question("Build a Node.js HTTP server")
+    assert a.requires_code and "built-in APIs" in coding_prompt_block(a)
+    assert "express.json" not in coding_prompt_block(a)
+    for question in ("Explain Express middleware", "What is a Node.js stream?"):
+        assert not analyze_question(question).requires_code
+    assert analyze_question("Write a Python regular expression").language == "python"
