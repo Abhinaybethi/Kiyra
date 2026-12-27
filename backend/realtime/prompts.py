@@ -149,8 +149,22 @@ def _coding_system_override(qtype: str = "coding") -> str:
     )
 
 
+_DEFINITION_GUIDE = (
+    "Use the headings Definition, Working Mechanism and Example on separate lines. "
+    "Define the term directly in one sentence. Give two or three distinct details about "
+    "how it works and why it matters. Put each sentence on a new line. "
+    "Give one concrete example and explain its result. Use a short snippet only if useful. "
+    "Aim for 60-90 words. No personal claims, question echo or closing summary."
+)
+
+
 def live_prose_request(system, user, cap, *, question, analysis, resolution, qtype):
     """Limit simple, self-contained definitions only. Keep full context for projects."""
+    if (qtype == "conceptual" and getattr(analysis, "question_type", "") == "sql_concept"
+            and not analysis.requires_code and not analysis.project_related and not resolution.followup
+            and not re.search(r"\b(my|our|your|you|project|resume|experience|detailed|depth)\b", question, re.I)):
+        return (_DEFINITION_GUIDE + " Only discuss SQL tuning or edge cases if asked.",
+                question, min(cap, 190))
     if (qtype != "conceptual" or analysis.requires_code or analysis.project_related
             or analysis.intent not in ("technical_concept", "general")):
         return system, user, cap
@@ -183,25 +197,22 @@ def live_prose_request(system, user, cap, *, question, analysis, resolution, qty
                     resolution.resolved_question, min(cap, 96))
         return system, user, cap
     if re.fullmatch(r"(?:what is|what's|define|explain)\s+(?:the )?(?:pm\s*2|p m two|pm two)", text, re.I):
-        return ("In two sentences define PM2 as a process manager for Node.js. "
+        return (_DEFINITION_GUIDE + " Define PM2 as a process manager for Node.js. "
                 "Explain monitoring and automatic restarts after a crash. "
                 "A restart does not fix the underlying bug. No personal claims.",
-                "What is PM2?", min(cap, 96))
+                "What is PM2?", min(cap, 190))
     # The list parser intentionally skips single terms. Normalize only
     # standalone definition requests, after the context and follow-up guards.
     if re.fullmatch(r"(?:what is|what's|define|explain)\s+(?:(?:a|an|the)\s+)?"
                     r"(?:nginx|nigex|ngnix|ngix|engine x)", text, re.I):
-        return ("Define Nginx in two short sentences, at most 40 words. "
+        return (_DEFINITION_GUIDE + " Define Nginx. "
                 "Use these facts: Nginx is a web server and reverse proxy. "
                 "It can serve static files or forward requests to an application server. "
-                "Plain prose only, no headings, code or personal claims.",
-                "What is Nginx?", min(cap, 96))
+                "Trace one API request through the proxy.",
+                "What is Nginx?", min(cap, 190))
     if (re.fullmatch(r"(?:what is|what's|define|explain) [\w.+#-]+(?: [\w.+#-]+){0,4}", text, re.I)
             and not re.search(r"\b(and|or|how|why|when|vs|versus|with|between)\b", text, re.I)):
-        return ("Define the term directly in one short sentence. On a new line explain how it works. "
-                "On the next line give one concrete example. At most 50 words. "
-                "Plain prose only. No code, headings, personal claims or question echo.",
-                question, min(cap, 96))
+        return _DEFINITION_GUIDE, question, min(cap, 190)
     return system, user, cap
 
 
@@ -255,3 +266,40 @@ def qtype_for_question(question: str) -> str:
         return "behavioral"
 
     return "conceptual"
+
+
+def answer_type(question, analysis):
+    """A language mention alone must never select the SQL query template."""
+    kind = qtype_for_question(question)
+    if analysis.intent == "sql":
+        if analysis.requires_code or kind == "sql":
+            return "sql"
+        return "conceptual"
+    if analysis.intent in ("debugging", "behavioral"):
+        return analysis.intent
+    return "coding" if analysis.requires_code and kind == "conceptual" else kind
+
+
+def sql_definition(question):
+    """Only exact bare definitions. Never swallow a follow-up or a query task."""
+    if re.fullmatch(r"\s*(?:what is|what['’]s|define|explain)\s+s\s*q\s*l[\s?.!]*",
+                    question, re.I):
+        return """SQL stands for Structured Query Language.
+It is a standardized, declarative programming language used to define database structures and to store, retrieve and manipulate data in relational database management systems (RDBMS) such as MySQL, PostgreSQL, Oracle Database and SQL Server.
+
+SQL lets you specify the result you want while the database decides how to execute the query.
+
+Working Mechanism
+
+• Tables organize data into rows and columns.
+• Primary keys identify rows, and foreign keys link related records.
+• SQL lets you filter, sort, group and aggregate data.
+• Transactions let you commit related changes together or roll them back.
+• Constraints enforce rules that maintain data integrity.
+
+```sql
+SELECT name, salary
+FROM employees
+WHERE salary > 50000;
+```"""
+    return ""

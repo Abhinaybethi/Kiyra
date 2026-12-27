@@ -74,9 +74,10 @@ from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
 from realtime.mern import developer_prompt
+from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
-from realtime.prompts import live_prose_request, realtime_system, qtype_for_question
+from realtime.prompts import answer_type, realtime_system, sql_definition
 from realtime.transcription import final_stt_busy, transcribe_with_lock
 from realtime.transcript import (
     InterviewTranscriptBuffer,
@@ -1753,6 +1754,8 @@ class LiveSession:
             perf = PerformanceTracker(request_id=request_id)
         else:
             perf.request_id = request_id
+        original_question = question
+        question = focus(question) if not note and source != "screenshot" else question
         try:
             resolution = self._get_memory().resolve(question)
         except Exception:
@@ -1773,11 +1776,8 @@ class LiveSession:
         # Question-type routing: drives length target, RAG depth, temperature,
         # and output-token cap. Coding gets more tokens (code blocks), SQL gets
         # determinism (low temp), conceptual stays tight for speed.
-        qtype = qtype_for_question(resolution.resolved_question or question)
-        if analysis.intent in ("sql", "debugging", "behavioral"):
-            qtype = analysis.intent
-        elif analysis.requires_code and qtype == "conceptual":
-            qtype = "coding"
+        route_experience(question, analysis)
+        qtype = answer_type(resolution.resolved_question or question, analysis)
         analysis.qtype = qtype  # surface to UI / logs
         per_type_max = settings.answer_max_tokens_by_type.get(
             qtype, settings.answer_max_tokens)
@@ -1860,7 +1860,7 @@ class LiveSession:
                 qtype=qtype,
             )
             if not note and source != "screenshot":
-                system, user_prompt, per_type_max = live_prose_request(
+                system, user_prompt, per_type_max = technical_request(
                     system, user_prompt, per_type_max, question=question,
                     analysis=analysis, resolution=resolution, qtype=qtype)
             if note:
@@ -1875,6 +1875,7 @@ class LiveSession:
                                           qtype, analysis.requires_code, original=question,
                                           followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
+            system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
 
@@ -1884,7 +1885,8 @@ class LiveSession:
             perf.mark("llm_request")
             llm_call_t = time.monotonic()
             metrics = {}
-            stream = await self.provider.complete(
+            stream = await self._answer_stream(
+                sql_definition(question) if not note and source != "screenshot" else "",
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -1895,6 +1897,7 @@ class LiveSession:
                 request_id=request_id,
                 **({"stream_metrics": metrics} if getattr(self.provider, "provider_label", "") == "bonsai" else {}),
             )
+            stream = check_usage(stream, question, (project_evidence or "") + "\n" + (context or ""))
             perf.span("llm_request_ms", llm_call_t)
 
             self._set_state(RealtimeState.STREAMING_ANSWER)
@@ -2040,7 +2043,7 @@ class LiveSession:
                 % (latency["stt_ms"], latency["detect_ms"], latency["rag_ms"],
                    latency["llm_ttft_ms"], latency["total_ms"])
             )
-            self._last_resolved_topic = self._record_turn(question, answer, resolution)
+            self._last_resolved_topic = self._record_turn(original_question, answer, resolution)
             perf.log()
 
             await self.send(EventType.ANSWER_GENERATED, {
@@ -2167,6 +2170,16 @@ class LiveSession:
     # Speculative generation (buffered until validated; never shown early)
     # ────────────────────────────────────────────────────────────────────────
 
+    async def _answer_stream(self, direct, *args, **kwargs):
+        if not direct:
+            return await self.provider.complete(*args, **kwargs)
+
+        async def lines():
+            for line in direct.splitlines(keepends=True):
+                yield line
+
+        return lines()
+
     async def _drain(self, stream, q: asyncio.Queue, end_sentinel):
         """Pump provider tokens into a queue; signal end; never blocks callers.
         Draining into a queue (instead of awaiting the generator directly) keeps
@@ -2214,6 +2227,8 @@ class LiveSession:
         first_token_at: Optional[float] = None
         spec_perf = PerformanceTracker(request_id=request_id)
         self._spec_perf = spec_perf
+        original_question = question
+        question = focus(question)
         try:
             resolution = self._get_memory().resolve(question)
         except Exception:
@@ -2231,11 +2246,8 @@ class LiveSession:
             self._last_analysis = analysis
 
         # Question-type routing for speculative path too.
-        qtype = qtype_for_question(resolution.resolved_question or question)
-        if analysis.intent in ("sql", "debugging", "behavioral"):
-            qtype = analysis.intent
-        elif analysis.requires_code and qtype == "conceptual":
-            qtype = "coding"
+        route_experience(question, analysis)
+        qtype = answer_type(resolution.resolved_question or question, analysis)
         analysis.qtype = qtype
         per_type_top_k = settings.realtime_top_k_by_type.get(
             qtype, settings.realtime_top_k)
@@ -2299,7 +2311,7 @@ class LiveSession:
                 project_evidence=project_evidence or None,
                 qtype=qtype,
             )
-            system, user_prompt, per_type_max = live_prose_request(
+            system, user_prompt, per_type_max = technical_request(
                 system, user_prompt, per_type_max, question=question,
                 analysis=analysis, resolution=resolution, qtype=qtype)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
@@ -2312,13 +2324,15 @@ class LiveSession:
                                           qtype, analysis.requires_code, original=question,
                                           followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
+            system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
             spec_perf.mark("llm_request")
             llm_call_t = time.monotonic()
             metrics = {}
-            stream = await self.provider.complete(
+            stream = await self._answer_stream(
+                sql_definition(question),
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -2329,6 +2343,7 @@ class LiveSession:
                 request_id=request_id,
                 **({"stream_metrics": metrics} if getattr(self.provider, "provider_label", "") == "bonsai" else {}),
             )
+            stream = check_usage(stream, question, (project_evidence or "") + "\n" + (context or ""))
             spec_perf.span("llm_request_ms", llm_call_t)
             self._set_state(RealtimeState.STREAMING_ANSWER)
 
@@ -2430,7 +2445,7 @@ class LiveSession:
                     "spec_similarity": self._spec_similarity,
                 })
                 self._record_turn(
-                    self._spec_final_question or question, answer, resolution)
+                    self._spec_final_question or original_question, answer, resolution)
                 self._report_perf(spec_perf)
             else:
                 print("[SPEC] abandoned-silently (never shown) q=%r" % question[:60])

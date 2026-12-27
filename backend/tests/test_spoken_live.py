@@ -18,7 +18,13 @@ class SpokenLiveTests(unittest.TestCase):
             system, user, cap = request(question)
             self.assertEqual(user, "What is Nginx?")
             self.assertIn("reverse proxy", system)
-            self.assertLessEqual(cap, 96)
+            self.assertEqual(cap, 190)
+        for question in ("What is middleware?", "Define PM2", "Explain Nginx"):
+            system, _, cap = request(question)
+            self.assertIn("Working Mechanism", system)
+            self.assertIn("two or three distinct details", system)
+            self.assertIn("explain its result", system)
+            self.assertGreater(cap, 96)
         for flag in ("project", "code", "followup"):
             self.assertEqual(request("what is nigex", **{flag: True}), ("system", "context", 200))
         self.assertEqual(request("Define NigexCloud")[1], "Define NigexCloud")

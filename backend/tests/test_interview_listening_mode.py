@@ -1300,3 +1300,75 @@ async def test_selected_portfolio_reaches_provider(monkeypatch):
     assert "SQLite" in calls[2][-1]["content"] and "Cashfree" not in calls[2][-1]["content"]
     assert "Selected repository facts" not in calls[3][-1]["content"]
     assert "neutral technical examples" in calls[3][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_sql_definition_after_project_has_no_personal_claims(monkeypatch):
+    sess = make_session()
+    monkeypatch.setattr(session_mod, "retrieve_context_sync",
+                        lambda *a, **k: ("React MongoDB expense splitting", {}))
+    for question in ("Explain my expense tracker", "what is sql ."):
+        await sess._handle_text_message(json.dumps({"type": "turn.send", "payload": {"text": question}}))
+        await asyncio.wait_for(sess._answer_task, timeout=5)
+    answer = payloads(sess.ws, EventType.ANSWER_GENERATED.value)[-1]["answer"]
+    assert "Structured Query Language" in answer and "SELECT name" in answer
+    assert "standardized, declarative" in answer
+    assert answer.index("RDBMS") < answer.index("Working Mechanism") < answer.index("```sql")
+    assert answer.count("• ") == 5
+    assert answer.endswith("SELECT name, salary\nFROM employees\nWHERE salary > 50000;\n```")
+    assert "MongoDB" not in answer and "I built" not in answer
+
+
+def test_sql_concepts_and_tasks_are_distinct():
+    from realtime.prompts import answer_type, sql_definition
+    from realtime.question_analyzer import analyze_question
+    for q in ("What is SQL?", "Explain SQL indexes", "Explain SQL joins"):
+        assert answer_type(q, analyze_question(q)) == "conceptual"
+    for q in ("Write a SQL query to find duplicate emails", "Give me a SQL query"):
+        assert answer_type(q, analyze_question(q)) == "sql"
+        assert not sql_definition(q)
+    assert sql_definition("What is S Q L?")
+    assert not sql_definition("What is SQL injection?")
+
+
+@pytest.mark.asyncio
+async def test_interviewer_feedback_is_not_the_next_task(monkeypatch):
+    calls = []
+
+    class Capture(FakeProvider):
+        async def complete(self, messages, **kwargs):
+            calls.append(messages)
+            return await super().complete(messages, **kwargs)
+
+    sess = make_session(provider=Capture())
+    monkeypatch.setattr(session_mod, "retrieve_context_sync", lambda *args, **kw: ("", {}))
+    for q in ("Nice answer about SQL joins. Next question. What are the four parameters of error handling middleware in Express?",
+              "Did you actually build an evaluation set or run comparisons yourself?"):
+        await sess._handle_text_message(json.dumps({"type": "turn.send", "payload": {"text": q}}))
+        await asyncio.wait_for(sess._answer_task, timeout=5)
+    assert "(err, req, res, next)" in calls[0][0]["content"]
+    assert "Nice answer" not in calls[0][1]["content"]
+    assert "No sample code" in calls[1][0]["content"]
+    assert "CODING QUESTION OVERRIDE" not in calls[1][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_new_framework_question_after_express(monkeypatch):
+    calls = []
+
+    class RecordingProvider(FakeProvider):
+        async def complete(self, messages, **kwargs):
+            calls.append(messages)
+            return await super().complete(messages, **kwargs)
+
+    sess = make_session(provider=RecordingProvider())
+    monkeypatch.setattr(session_mod, "retrieve_context_sync",
+                        lambda *a, **k: ("StaleProject", {}))
+    for question in ("Explain Express middleware", "How does Django middleware process a response?"):
+        await sess._handle_text_message(json.dumps(
+            {"type": "turn.send", "payload": {"text": question}}))
+        await asyncio.wait_for(sess._answer_task, timeout=5)
+    prompt = "\n".join(m["content"] for m in calls[-1])
+    assert question in prompt
+    assert "Express middleware" not in prompt
+    assert "StaleProject" not in prompt
