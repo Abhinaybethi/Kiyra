@@ -25,11 +25,11 @@ def test_extract_question_empty_returns_empty():
     assert extract_question("   \n  ") == ""
 
 
-def test_extract_question_returns_first_question_in_sentence_flow():
+def test_extract_question_keeps_following_instruction():
     text = ("The candidate said \"I built it\". Now write a Node.js program "
             "to create an HTTP server? Please include code.")
     q = extract_question(text)
-    assert "Node.js" in q and q.endswith("?")
+    assert q == text
 
 
 def test_looks_like_code_unchanged():
@@ -75,3 +75,35 @@ def test_extract_text_raises_when_still_empty(monkeypatch):
 
     with pytest.raises(RuntimeError, match="No text detected"):
         ocr_mod.extract_text(b"fake")
+
+def test_whole_problem():
+    text = "Given an array, " + "find the maximum. " * 30 + "Use constant space."
+    assert extract_question(text) == text
+    q = "An API times out. Why? How do you verify the fix? Include tests."
+    assert extract_question("Question 2 of 5\n" + q + "\nNext question") == q
+
+
+@pytest.mark.parametrize("text", [
+    "What is printed?\nconst n = 4;\nconsole.log(n);",
+    "Which is correct?\nA) false\nB) true",
+    "Find the sum.\nInput: [1, 2]\nOutput: 3\nConstraints: n < 10",
+])
+def test_layout(text):
+    assert extract_question(text) == text
+
+
+@pytest.mark.parametrize("raw, retry, expected", [
+    ("Imaginearouteawaitsadatabaselookup", "Imagine a route awaits a database lookup", 1),
+    ("How does Express middleware work?", "Express", 0),
+])
+def test_selective_retry(monkeypatch, raw, retry, expected):
+    import numpy as np
+    from vision import ocr
+    reads = iter([(raw, .95 if expected else .70), (retry, .98)])
+    def engine(img):
+        value, score = next(reads)
+        return [[[], value, score]], 0
+    monkeypatch.setattr(ocr, "_get_engine", lambda: engine)
+    monkeypatch.setattr(ocr, "_decode_image", lambda _: np.zeros((8, 8, 3), np.uint8))
+    assert ocr.extract_text(b"x")["text"] == (raw, retry)[expected]
+    assert next(reads, None) is None
