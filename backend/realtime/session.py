@@ -74,6 +74,7 @@ from realtime.question_analyzer import analyze_question
 from realtime.perf import PerformanceTracker
 from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_query
 from realtime.mern import developer_prompt
+from realtime.coding_tasks import reference
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
@@ -1886,7 +1887,7 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             stream = await self._answer_stream(
-                sql_definition(question) if not note and source != "screenshot" else "",
+                (sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -2332,7 +2333,7 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             stream = await self._answer_stream(
-                sql_definition(question),
+                sql_definition(question) or reference(question),
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},

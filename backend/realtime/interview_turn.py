@@ -1,5 +1,6 @@
 """Extract a spoken task without dropping clauses after the first question."""
 import re
+from realtime.coding_tasks import challenge
 from realtime.mern import spoken_terms
 
 _SWITCH = re.compile(
@@ -52,6 +53,12 @@ def route_experience(question, analysis):
 
 def task_prompt(system, user, question, analysis):
     if analysis.requires_code:
+        if challenge(question):
+            system += ("\nPreserve the exact judge signature and requested language. "
+                       "Return the required type without console output or a driver. "
+                       "Use constraints to choose the algorithm. Check the sample and a boundary "
+                       "case before answering. Respect limits on mutation and extra memory. "
+                       "If the problem cannot be identified, ask for the statement instead of guessing.")
         return system, user
     rules = []
     if len(question.split()) >= 24 or question.count("?") >= 2:

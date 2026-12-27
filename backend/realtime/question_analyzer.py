@@ -17,6 +17,7 @@ of resetting to "general".
 from __future__ import annotations
 
 import re
+from realtime.coding_tasks import challenge
 from dataclasses import dataclass
 from typing import Optional
 
@@ -470,6 +471,13 @@ def analyze_question(
             r"apis?|crud|controller|functions?|streams?|script|program|code|"
             r"(?:get|post|put|patch|delete)\s+/)", raw):
         strong_coding = True
+    if challenge(text):
+        strong_coding = True
+        if re.search(r"\btypescript\b", raw):
+            language = "typescript"
+        elif not language and not re.search(
+                r"\b(?:rust|go|kotlin|ruby|swift|scala|php|csharp)\b|c#|class Solution|def \w+\(", text, re.I):
+            language = "javascript"
     weak_coding = _has_any(raw, _WEAK_CODING)
     debugging = _has_any(raw, _DEBUG_PHRASES)
     technical = _has_any(raw, _TECH_CONCEPT_PHRASES)
