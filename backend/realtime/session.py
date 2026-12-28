@@ -77,6 +77,8 @@ from realtime.mern import developer_prompt
 from realtime.coding_tasks import reference
 from realtime.answer_scope import direct, guide, normalize_terms, scoped_type
 from realtime.backend_basics import backend_answer
+from realtime.speaking import coach
+from realtime.ml_speech import short_example, spoken_ml
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
@@ -1879,8 +1881,11 @@ class LiveSession:
                                           qtype, analysis.requires_code, original=question,
                                           followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
+            system, user_prompt, natural = spoken_ml(
+                system, user_prompt, question, analysis, qtype, resolution)
             system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             system, user_prompt = guide(system, user_prompt, question, analysis)
+            system = coach(system, question, qtype, analysis, settings.answer_mode)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
@@ -1892,6 +1897,9 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             basic = backend_answer(question) if not note and source != "screenshot" else ""
+            if (natural and not note and source != "screenshot" and not resolution.followup
+                    and not analysis.project_related and not getattr(self, "_interview_brief", "")):
+                basic = short_example(question)
             stream = await self._answer_stream(
                 (basic or direct(question) or sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
                 [
@@ -2017,7 +2025,7 @@ class LiveSession:
                     "(provider returned no tokens — check LLM endpoint)"
                     % (request_id, question[:80])
                 )
-            answer = basic or live_answer(answer, question, qtype, analysis.requires_code)
+            answer = basic or (answer if natural else live_answer(answer, question, qtype, analysis.requires_code))
             if not answer.strip():
                 raise AIProviderError("No answer generated. Check model availability and retry.")
             issues = answer_issues(answer, question, qtype)
@@ -2332,8 +2340,11 @@ class LiveSession:
                                           qtype, analysis.requires_code, original=question,
                                           followup=resolution.followup)
             system += grounding(analysis, context, project_evidence, resolution)
+            system, user_prompt, natural = spoken_ml(
+                system, user_prompt, question, analysis, qtype, resolution)
             system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             system, user_prompt = guide(system, user_prompt, question, analysis)
+            system = coach(system, question, qtype, analysis, settings.answer_mode)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
@@ -2342,6 +2353,9 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             basic = backend_answer(question)
+            if (natural and not resolution.followup and not analysis.project_related
+                    and not getattr(self, "_interview_brief", "")):
+                basic = short_example(question)
             stream = await self._answer_stream(
                 basic or direct(question) or sql_definition(question) or reference(question),
                 [
@@ -2423,7 +2437,7 @@ class LiveSession:
             if not abandoned and self._spec_released:
                 await self._flush_spec(request_id, spec_perf, llm_call_t)
                 answer = plain_answer("".join(self._spec_tokens))
-                answer = basic or live_answer(answer, question, qtype, analysis.requires_code)
+                answer = basic or (answer if natural else live_answer(answer, question, qtype, analysis.requires_code))
                 if not answer.strip():
                     raise AIProviderError("No answer generated. Check model availability and retry.")
                 issues = answer_issues(answer, question, qtype)
