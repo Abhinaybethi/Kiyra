@@ -77,6 +77,7 @@ from realtime.mern import developer_prompt
 from realtime.coding_tasks import reference
 from realtime.answer_scope import direct, guide, normalize_terms, scoped_type
 from realtime.backend_basics import backend_answer
+from realtime.speaking import coach
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
@@ -1881,6 +1882,7 @@ class LiveSession:
             system += grounding(analysis, context, project_evidence, resolution)
             system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             system, user_prompt = guide(system, user_prompt, question, analysis)
+            system = coach(system, question, qtype, analysis, settings.answer_mode)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
@@ -2334,6 +2336,7 @@ class LiveSession:
             system += grounding(analysis, context, project_evidence, resolution)
             system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             system, user_prompt = guide(system, user_prompt, question, analysis)
+            system = coach(system, question, qtype, analysis, settings.answer_mode)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
