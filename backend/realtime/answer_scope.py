@@ -91,6 +91,10 @@ def guide(system, user, q, analysis):
         system += "\nUse only applicable technical facts. These are not personal history.\n" + "\n".join(facts)
     if analysis.requires_code:
         return system + "\nFinish the code block before explanation. Check imports, declarations and cleanup. Avoid invented APIs.", user
+    if getattr(analysis, "intent", "") in {"technical_concept", "general"}:
+        system += ("\nStart with the exact distinction or definition. Give one short line per requested item, "
+                   "then one concrete example with input and outcome. Skip praise, recaps and unrelated projects. "
+                   "If a technical name is unintelligible, ask for clarification instead of inventing a meaning.")
     if facts or _DESIGN.search(q) or _PERSONAL.search(q) or re.search(r"fresher|ai tools|code editor", q, re.I):
         system += ("\nAnswer the latest request directly. For hypothetical designs say what you would do. "
                    "Use prose unless code was requested. Never invent tools used, employers, hours or projects. "

@@ -1343,9 +1343,12 @@ async def test_interviewer_feedback_is_not_the_next_task(monkeypatch):
     sess = make_session(provider=Capture())
     monkeypatch.setattr(session_mod, "retrieve_context_sync", lambda *args, **kw: ("", {}))
     for q in ("Nice answer about SQL joins. Next question. What are the four parameters of error handling middleware in Express?",
+              "Nice answer about SQL joins. Next question. What are the four parameters of error handling middleware in Express? Explain each parameter.",
               "Did you actually build an evaluation set or run comparisons yourself?"):
         await sess._handle_text_message(json.dumps({"type": "turn.send", "payload": {"text": q}}))
         await asyncio.wait_for(sess._answer_task, timeout=5)
+    assert len(calls) == 2  # Only the exact fundamentals question bypasses generation.
+    assert "Explain each parameter" in calls[0][1]["content"]
     assert "(err, req, res, next)" in calls[0][0]["content"]
     assert "Nice answer" not in calls[0][1]["content"]
     assert "No sample code" in calls[1][0]["content"]

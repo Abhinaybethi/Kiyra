@@ -1,0 +1,83 @@
+"""Short spoken answers for unambiguous backend fundamentals."""
+import re
+
+
+def repair(text):
+    if re.search(r"[`{};]|https?://", text):
+        return text
+    if all(re.search(rf"\b{method}\b", text, re.I) for method in ("post", "put", "patch", "delete")):
+        text = re.sub(r"\bged\b", "GET", text, flags=re.I)
+    if re.search(r"\b(?:req|rec)\W+(?:params|perans|parameters)\b", text, re.I):
+        text = re.sub(r"\b(?:req|rec)\W+(?:params|perans|parameters)\b", "req.params", text, flags=re.I)
+        text = re.sub(r"\b(?:req|rec)\W+query\b", "req.query", text, flags=re.I)
+        text = re.sub(r"\b(?:req|rec|react)\W+body\b", "req.body", text, flags=re.I)
+    if re.search(r"associations?|hasOne|belongsTo", text, re.I):
+        text = re.sub(r"\b(?:and |in )?sequilies\b", "in Sequelize", text, flags=re.I)
+    if re.search(r"foreign keys?", text, re.I):
+        text = re.sub(r"\bEnSQLJoyns\b", "and SQL JOINs", text, flags=re.I)
+    for pattern, replacement in (
+        (r"\bnginex\b", "Nginx"), (r"\bpackage,\s*json\b", "package.json"),
+        (r"\bexplainpromises\b", "Explain Promises"), (r"\basync,\s*await\b", "async/await"),
+        (r"\bobjectrelationalmapper\b", "Object Relational Mapper"), (r"\bbackcend\b", "backend"),
+    ):
+        text = re.sub(pattern, replacement, text, flags=re.I)
+    return text
+
+
+_DIFF = r"(?:what is the difference between|compare|differentiate between) "
+_ANSWERS = (
+    (r"what is node js and how is it different from javascript",
+     "JavaScript is a programming language. Node.js is a runtime that executes JavaScript outside the browser.\n"
+     "For example, Node.js provides HTTP and file APIs so JavaScript can run a backend server."),
+    (r"what is npm and what is the purpose of package json",
+     "npm installs and manages packages. package.json describes the project, scripts and dependency ranges.\n"
+     "For example, npm install express adds Express to dependencies. package-lock.json records the resolved versions."),
+    (r"what is express(?: js)? and what are its main features",
+     "Express is a Node.js framework for building web applications and APIs.\n"
+     "It provides routing, middleware and request and response helpers. For example, app.get('/expenses', handler) handles GET requests to /expenses."),
+    (r"what is middleware in express(?: js)?",
+     "Express middleware runs during the request-response cycle. It can change the request, send a response or call next() to continue.\n"
+     "For example, authentication middleware returns 401 for a missing token and calls next() after successful verification."),
+    (_DIFF + r"get post put patch (?:and )?delete",
+     "GET reads a resource.\nPOST submits data, often to create a resource.\n"
+     "PUT replaces the resource at a known URL or creates it if allowed.\nPATCH applies a partial update.\nDELETE removes the resource.\n"
+     "For example, PATCH /expenses/42 can change only the amount."),
+    (_DIFF + r"req params req query (?:and )?req body(?: in express(?: js)?)?",
+     "req.params holds named values from the route path.\nreq.query holds values after the question mark.\n"
+     "req.body holds the parsed request payload.\n\n"
+     'Example: PATCH /expenses/42?notify=true with JSON {"amount": 500}.\n'
+     "For /expenses/:id, req.params.id is '42', req.query.notify is 'true' and req.body.amount is 500.\n"
+     "Register express.json() before the route and validate all three inputs."),
+    (r"what is asynchronous programming in javascript explain promises and async (?:and )?await",
+     "Asynchronous JavaScript lets other work continue while an operation such as a database read is pending.\n"
+     "A Promise starts pending and settles as fulfilled or rejected. An async function returns a Promise.\n"
+     "await suspends that function until the Promise settles. A rejection throws at the await, so try/catch can handle it.\n"
+     "For example, if await User.findByPk(id) rejects, an Express handler can catch the error and call next(err)."),
+    (r"what is an orm (?:object relational mapper )?and why do we use it in backend development",
+     "An ORM maps database tables to models and rows to objects. It reduces repetitive SQL and helps define relationships.\n"
+     "For example, Sequelize translates User.findByPk(42) into a lookup by primary key."),
+    (r"what are the (?:different )?types of associations in sequelize(?: explain them)?",
+     "Sequelize has four association methods for three common relationship types.\n"
+     "One-to-one: User.hasOne(Profile) and Profile.belongsTo(User). Make Profile.userId unique.\n"
+     "One-to-many: User.hasMany(Expense) and Expense.belongsTo(User). Multiple expenses can share the same userId.\n"
+     "Many-to-many: Student and Course each use belongsToMany through Enrollment, which holds both foreign keys."),
+    (_DIFF + r"hasone and belongsto(?: in sequelize)?",
+     "hasOne places the foreign key on the target model. belongsTo places it on the source model.\n"
+     "User.hasOne(Profile) and Profile.belongsTo(User) both point to Profile.userId. A unique constraint on that column enforces at most one profile per user."),
+    (r"what are primary keys foreign keys and sql joins(?: explain their purpose)?",
+     "A primary key uniquely identifies a row. A foreign key references a key in a related table. A JOIN combines rows using a condition.\n"
+     "For example, orders.userId references users.id. An INNER JOIN returns matching users and orders. A LEFT JOIN from users also keeps users without orders, with NULL order columns."),
+    (r"what (?:are the four parameters of|is) error handling middleware in express(?: js)?(?: and how is it different from regular middleware)?",
+     "Express error middleware takes four arguments: (err, req, res, next). Regular middleware takes (req, res, next).\n"
+     "Register the error handler after the routes. Calling next(err) skips ordinary middleware and forwards the error to an error handler.\n"
+     "For example, a failed database query can be logged and returned as a generic 500 response."),
+)
+
+
+def backend_answer(question):
+    if re.search(r"[{}`;]|https?://", question):
+        return ""
+    key = re.sub(r"[\s.,?!/()\-]+", " ", question.lower()).strip()
+    # Strip acknowledgments only at a clear speech transition.
+    key = re.sub(r"^(?:good|right) .+? (?:moving on then|let's move to express|so let's dig into it) ", "", key)
+    return next((answer for pattern, answer in _ANSWERS if re.fullmatch(pattern, key)), "")

@@ -2,6 +2,7 @@
 import re
 from realtime.coding_tasks import challenge
 from realtime.mern import spoken_terms
+from realtime.backend_basics import repair
 
 _SWITCH = re.compile(
     r"(?:^|[.!?]\s+)(?:(?:let's|let us)\s+(?:move (?:on )?to (?:the )?|go to (?:the )?))?"
@@ -32,7 +33,7 @@ def focus(text):
     text = re.sub(r"\bpackage,? jason\b", "package.json", text, flags=re.I)
     if re.search(r"has\s*one|belongs\s*to", text, re.I):
         text = re.sub(r"\b(?:ensequilies|in (?:sequilies|sqles))\b", "in Sequelize", text, flags=re.I)
-    return spoken_terms(text)
+    return repair(spoken_terms(text))
 
 
 def personal(text):
