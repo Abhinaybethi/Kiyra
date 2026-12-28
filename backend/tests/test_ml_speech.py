@@ -33,3 +33,21 @@ def test_examples():
     assert "50%" in short_example("What is the difference between precision and recall?")
     assert "sender" in short_example("What is overfitting?")
     assert not short_example("Explain RAG in my own project")
+
+
+@pytest.mark.parametrize("q", ["Precision vs recall", "Recall versus precision", "Precision or recall?"])
+def test_metric_variants(q):
+    system, _, active = run(q)
+    assert active and "TP/(TP+FP)" in system and "TP/(TP+FN)" in system
+
+
+def test_comparison_with_evaluation():
+    system, _, active = run("Compare RAG and fine-tuning. How would you evaluate RAG?")
+    assert active and "same task" in system and "unseen examples" in system
+    assert "top k" in system
+
+
+def test_followup_and_split():
+    assert "top k" in run("How would you debug it?", "How would you debug RAG?")[0]
+    system, _, active = run("What is a train-test split?")
+    assert active and "training portion" in system and "failure to check" not in system

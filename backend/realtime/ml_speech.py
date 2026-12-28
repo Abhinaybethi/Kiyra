@@ -5,8 +5,11 @@ _TOPIC = re.compile(
     r"\b(?:ai|ml|aiml|artificial intelligence|machine learning|deep learning|neural networks?|"
     r"(?:un)?supervised learning|reinforcement learning|classification|regression|clustering|"
     r"overfitting|underfitting|regularization|gradient descent|backpropagation|decision trees?|"
-    r"random forests?|cross.validation|data leakage|confusion matrix|precision and recall|"
-    r"f1 score|feature engineering|bias.variance|llms?|large language models?|transformers?|"
+    r"random forests?|cross.validation|data leakage|confusion matrix|precision (?:and|vs\.?|versus|or) recall|"
+    r"recall (?:and|vs\.?|versus|or) precision|roc.auc|class imbalance|imbalanced (?:data|classes)|"
+    r"tokenization|self.attention|attention mechanism|cosine similarity|vector search|"
+    r"train.test split|feature scaling|hyperparameters?|xgboost|svm|k.means|"
+    r"f1[ -]?score|feature engineering|bias.variance|llms?|large language models?|transformers?|"
     r"embeddings?|vector databases?|rag|retrieval.augmented generation|mcp|a2a|"
     r"fine.tuning|hallucinations?|nlp|pytorch|tensorflow|scikit.learn|whisper)\b", re.I)
 
@@ -32,6 +35,11 @@ _EXAMPLES = {
 
 def spoken_ml(system, user, question, analysis, kind, resolution):
     """Return prompts and whether to preserve conversational prose on display."""
+    topic = question
+    if resolution.followup and not _TOPIC.search(question):
+        topic = resolution.resolved_question or question
+    if kind == "debugging":
+        return _rag_check(system, topic, question), user, False
     if (analysis.requires_code or kind not in {"conceptual", "behavioral"}
             or not (_TOPIC.search(question) or
                     (resolution.followup and _TOPIC.search(resolution.resolved_question or "")))
@@ -49,12 +57,28 @@ def spoken_ml(system, user, question, analysis, kind, resolution):
         system += " Continue the same example and answer only the new point."
     if re.search(r"\b(?:compare|vs|versus|difference|choose|prefer)\b", question, re.I):
         system += " Contrast the choices on the same task. Say when each is useful and why."
-    elif re.search(r"\b(?:evaluate|measure|improve|diagnose|test|debug)\b", question, re.I):
+    # A comparison may also request evaluation. Avoid treating "test set" as a verb.
+    if re.search(r"\b(?:evaluat(?:e|ion)|measure|improve|diagnose|test(?![ -](?:set|split|data))|debug|validate)\b", question, re.I):
         system += (" State the failure to check, a baseline, a relevant metric and how to validate "
                    "on unseen examples. Distinguish proposed tests from real results.")
     elif re.search(r"\b(?:how|under the hood|works?)\b", question, re.I):
         system += " Trace one input to its output. Distinguish training from inference when relevant."
-    return system, user, True
+    if re.search(r"\b(?:precision|recall|f1[ -]?score|class imbalance|imbalanced)\b", topic, re.I):
+        system += (" For classification, name the positive class. Precision is TP/(TP+FP) and "
+                   "recall is TP/(TP+FN). Tie the metric to the cost of false alarms or missed cases. "
+                   "Use the same counts throughout a numerical example.")
+    if re.search(r"\b(?:data leakage|cross.validation|train.test split|feature scaling)\b", topic, re.I):
+        system += (" Split before fitting preprocessing. Fit it on the training portion of each fold. "
+                   "Reserve the test set for final evaluation. Respect time or group boundaries when relevant.")
+    return _rag_check(system, topic, question), user, True
+
+
+def _rag_check(system, topic, question):
+    if re.search(r"\b(?:rag|retrieval.augmented generation)\b", topic, re.I) and re.search(
+            r"\b(?:evaluate|measure|fail\w*|debug|improve|wrong|hallucinat\w*)\b", question, re.I):
+        system += (" Check whether the correct passage appears in the top k results, then check "
+                   "whether the answer is supported by that passage. Separate retrieval from generation errors.")
+    return system
 
 
 def short_example(question):
