@@ -76,11 +76,12 @@ from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_
 from realtime.mern import developer_prompt
 from realtime.coding_tasks import reference
 from realtime.answer_scope import direct, guide, normalize_terms, scoped_type
-from realtime.backend_basics import backend_answer
+from realtime.backend_basics import backend_answer, spoken_guidance
 from realtime.speaking import coach
 from realtime import ml_interview
 from realtime.ml_speech import short_example, spoken_ml
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
+from realtime import expense_context
 from realtime.portfolio import evidence as portfolio_evidence, selected
 from realtime.interview_brief import clean_brief, with_brief
 from realtime.prompts import answer_type, realtime_system, sql_definition
@@ -493,6 +494,7 @@ class LiveSession:
         """Main WebSocket loop."""
         await self.send(EventType.SESSION_CONNECTED, {
             "live_prose_version": 1,
+            "expense_notes_version": 1,
             "session_id": self.session.id,
             "mode": self.session.mode,
             "profile": {
@@ -1711,10 +1713,16 @@ class LiveSession:
         self._cancel_spec()
 
     async def _live_context(self, question, resolution, analysis, project_match,
-                            perf, top_k, max_chars, qtype):
+                            perf, top_k, max_chars, qtype, *, allow_notes=True):
         """Overlap independent lookups while retaining their own deadlines."""
         keys = getattr(self, "_portfolio", ())
         if keys:
+            if allow_notes and not analysis.requires_code and qtype not in ("coding", "debugging", "sql"):
+                topics = expense_context.lookup(keys, getattr(self, "_interview_brief", ""),
+                                                question, self._get_memory().turns, resolution.followup)
+                if topics:
+                    analysis.project_related = True
+                    return "", "expense_notes", expense_context.facts(topics), topics
             facts = portfolio_evidence(keys, question, self._get_memory().turns, resolution.followup)
             if facts:
                 analysis.project_related = True
@@ -1842,7 +1850,8 @@ class LiveSession:
 
             context, rag_note, project_evidence, _info = await self._live_context(
                 question, resolution, analysis, project_match, perf,
-                per_type_top_k, per_type_ctx_chars, qtype)
+                per_type_top_k, per_type_ctx_chars, qtype,
+                allow_notes=not note and source != "screenshot")
             latency["rag_ms"] = perf.durations.get("rag_ms") or 0.0
             self._prefetch_context = None
             self._prefetch_question = None
@@ -1894,6 +1903,15 @@ class LiveSession:
                     ml_plan, question, context, project_evidence, resolution)
             else:
                 system = coach(system, question, qtype, analysis, settings.answer_mode)
+            topics = _info if rag_note == "expense_notes" else ()
+            project_warnings = []
+            if topics:
+                previous = memory.turns[-1].question if resolution.followup and memory.turns else ""
+                system, user_prompt = expense_context.prompt(question, topics, previous)
+                natural = True
+                per_type_temp = min(per_type_temp, 0.2)
+            if not topics and not ml_plan and not note and source != "screenshot":
+                system += spoken_guidance(question, qtype, analysis.requires_code)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
@@ -1905,11 +1923,14 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             basic = (ml_interview.closing(question) or backend_answer(question)) if not note and source != "screenshot" else ""
-            if (natural and not note and source != "screenshot" and not resolution.followup
+            if (not basic and natural and not note and source != "screenshot" and not resolution.followup
                     and not analysis.project_related and not getattr(self, "_interview_brief", "")):
                 basic = short_example(question)
+            if topics and basic:
+                topics = ()
+                rag_note = "backend_basics"
             stream = await self._answer_stream(
-                (basic or direct(question) or sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
+                "" if topics else (basic or direct(question) or sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -1920,6 +1941,7 @@ class LiveSession:
                 request_id=request_id,
                 **({"stream_metrics": metrics} if getattr(self.provider, "provider_label", "") == "bonsai" else {}),
             )
+            stream = expense_context.guarded(stream, topics, project_warnings)
             stream = check_usage(stream, question, (project_evidence or "") + "\n" + (context or ""))
             perf.span("llm_request_ms", llm_call_t)
 
@@ -2036,7 +2058,7 @@ class LiveSession:
             answer = basic or (answer if natural else live_answer(answer, question, qtype, analysis.requires_code))
             if not answer.strip():
                 raise AIProviderError("No answer generated. Check model availability and retry.")
-            issues = answer_issues(answer, question, qtype)
+            issues = answer_issues(answer, question, qtype) + project_warnings
             issues.extend(evidence_warnings(analysis, context, project_evidence))
             if metrics.get("finish_reason") == "length":
                 issues.append("Output limit reached")
@@ -2360,6 +2382,15 @@ class LiveSession:
                     ml_plan, question, context, project_evidence, resolution)
             else:
                 system = coach(system, question, qtype, analysis, settings.answer_mode)
+            topics = _info if rag_note == "expense_notes" else ()
+            project_warnings = []
+            if topics:
+                previous = memory.turns[-1].question if resolution.followup and memory.turns else ""
+                system, user_prompt = expense_context.prompt(question, topics, previous)
+                natural = True
+                per_type_temp = min(per_type_temp, 0.2)
+            if not topics and not ml_plan:
+                system += spoken_guidance(question, qtype, analysis.requires_code)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
@@ -2368,11 +2399,14 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             basic = ml_interview.closing(question) or backend_answer(question)
-            if (natural and not resolution.followup and not analysis.project_related
+            if (not basic and natural and not resolution.followup and not analysis.project_related
                     and not getattr(self, "_interview_brief", "")):
                 basic = short_example(question)
+            if topics and basic:
+                topics = ()
+                rag_note = "backend_basics"
             stream = await self._answer_stream(
-                basic or direct(question) or sql_definition(question) or reference(question),
+                "" if topics else basic or direct(question) or sql_definition(question) or reference(question),
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -2383,6 +2417,7 @@ class LiveSession:
                 request_id=request_id,
                 **({"stream_metrics": metrics} if getattr(self.provider, "provider_label", "") == "bonsai" else {}),
             )
+            stream = expense_context.guarded(stream, topics, project_warnings)
             stream = check_usage(stream, question, (project_evidence or "") + "\n" + (context or ""))
             spec_perf.span("llm_request_ms", llm_call_t)
             self._set_state(RealtimeState.STREAMING_ANSWER)
@@ -2455,7 +2490,7 @@ class LiveSession:
                 answer = basic or (answer if natural else live_answer(answer, question, qtype, analysis.requires_code))
                 if not answer.strip():
                     raise AIProviderError("No answer generated. Check model availability and retry.")
-                issues = answer_issues(answer, question, qtype)
+                issues = answer_issues(answer, question, qtype) + project_warnings
                 issues.extend(evidence_warnings(analysis, context, project_evidence))
                 if metrics.get("finish_reason") == "length":
                     issues.append("Output limit reached")

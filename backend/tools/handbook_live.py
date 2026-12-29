@@ -10,12 +10,22 @@ import json
 import os
 from pathlib import Path
 import re
+from statistics import median
 from time import perf_counter, strftime
 from urllib.request import Request, urlopen
 
 from pdfminer.high_level import extract_text
 import websockets
 import websockets.exceptions
+
+
+def baseline(path):
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    if [r["id"] for r in rows] != list(range(1, 113)):
+        raise ValueError("The baseline needs one ordered record for each question (1-112)")
+    if any("session" not in r or "answer" not in r or not r["question"].strip() or not r["reference"].strip() for r in rows):
+        raise ValueError("Incomplete baseline question or reference")
+    return rows
 
 
 def read_pairs(path):
@@ -86,12 +96,27 @@ async def ask(ws, q):
         elif active and active != data.get("request_id"):
             continue
         elif kind == "answer.generated":
-            return data, first, round(perf_counter() - start, 4)
+            return data, first, perf_counter() - start
         elif first is None and (data.get("delta") or "").strip():
             first = perf_counter() - start
 
 
-async def run(pairs, output):
+def require_notes(hello):
+    if hello.get("expense_notes_version") != 1:
+        raise RuntimeError("Backend on port 8000 lacks the expected Expense Tracker version. "
+                           "Restart the Kiyra backend from this checkout before rerunning.")
+    print("Backend confirmed Expense Tracker notes v1")
+
+
+def check_route(number, data):
+    # Stable project-specific probes. Generic questions can legitimately use other routes.
+    route = data.get("rag")
+    if number in {1, 35, 45, 76, 101, 111} and route != "expense_notes":
+        raise RuntimeError(f"Q{number} used {route!r}, expected expense_notes. "
+                           "Check project selection and backend version.")
+
+
+async def run(pairs, output, prior=None):
     token = os.getenv("KIYRA_TEST_TOKEN") or os.getenv("KIYRA_AUTH_TOKEN")
     headers = {"Authorization": "Bearer " + token} if token else {}
     with urlopen("http://127.0.0.1:8080/v1/models", timeout=5) as res:
@@ -110,37 +135,59 @@ async def run(pairs, output):
     with output.open("x", encoding="utf-8") as out:
         print("Saving to", output.resolve())
         async with websockets.connect(url, **{key: headers}) as ws:
-            await asyncio.wait_for(receive(ws, {"session.connected"}), 15)
+            _, hello = await asyncio.wait_for(receive(ws, {"session.connected"}), 15)
+            require_notes(hello)
             await ws.send(json.dumps({"type": "interview.focus", "payload": {
                 "portfolio": ["expense"], "brief": "Expense Tracker project"}}))
-            flagged = fast = 0
+            flagged = fast = replaced = 0
+            timings = []
             for n, q, ref in pairs:
                 data, first, total = await asyncio.wait_for(ask(ws, q), 90)
+                check_route(n, data)
                 flags = review(n, data, first)
+                replaced += any("Project claim replaced" in f for f in flags)
+                if first is not None:
+                    timings.append(first)
                 flagged += bool(flags)
                 fast += first is not None and first <= 1.5
-                row = dict(id=n, session=sid, advertised_models=models, question=q,
+                row = dict(id=n, session=sid, retrieval=data.get("rag"), advertised_models=models, question=q,
                            reference=ref, answer=data.get("answer"), first_seconds=first,
                            total_seconds=total, metrics=data.get("generation_metrics"), flags=flags)
+                if prior:
+                    old = prior[n-1]
+                    row["baseline_session"] = old["session"]
+                    row["answer_changed"] = old["answer"] != row["answer"]
+                    if first is not None and old.get("first_seconds") is not None:
+                        row["first_delta_seconds"] = round(first - old["first_seconds"], 4)
                 print(json.dumps(row, ensure_ascii=False), file=out, flush=True)
-                print(n, total, flags, flush=True)
+                print(n, data.get("rag"), round(total, 3), flags, flush=True)
+    if timings:
+        print(f"Median first visible chunk {median(timings):.3f}s. Project claim replacements {replaced}.")
     print(f"{len(pairs)} completed, {fast} streamed within 1.5s, {flagged} flagged. Review all answers for accuracy.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("pdf", type=Path)
+    parser.add_argument("source", type=Path, help="Handbook PDF or previous complete JSONL run")
     parser.add_argument("--start", type=int, default=1)
     parser.add_argument("--count", type=int, default=112)
     parser.add_argument("--parse-only", action="store_true")
     args = parser.parse_args()
     if not 1 <= args.start <= 112 or args.count < 1:
         parser.error("Use start 1-112 and positive count")
-    pairs = read_pairs(args.pdf)[args.start-1:args.start-1+args.count]
+    if not args.source.is_file():
+        parser.error(f"File not found at {args.source.resolve()}. Supply the PDF or a complete JSONL run.")
+    try:
+        prior = baseline(args.source) if args.source.suffix.lower() == ".jsonl" else None
+        pairs = ([(r["id"], r["question"], r["reference"]) for r in prior]
+                 if prior else read_pairs(args.source))
+    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+        parser.error(f"Cannot read handbook input ({exc})")
+    pairs = pairs[args.start-1:args.start-1+args.count]
     print(len(pairs), "pairs ready")
     if not args.parse_only:
         path = Path.home() / strftime("Kiyra_handbook_%Y%m%d_%H%M%S.jsonl")
         try:
-            asyncio.run(run(pairs, path))
+            asyncio.run(run(pairs, path, prior))
         except (OSError, RuntimeError, websockets.exceptions.WebSocketException) as exc:
             raise SystemExit(f"Stopped ({type(exc).__name__}: {exc}). Check model 8080, backend 8000 and sign-in. Completed rows are retained.")
