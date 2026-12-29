@@ -22,7 +22,7 @@ class TopLayout:
 
         button(self.header, "×", app._on_close)
         self.restore = button(self.header, "Classic", self.switch, fg=cyan)
-        button(self.header, "Hide", app.toggle_visibility)
+        self.hide = button(self.header, "Hide", app.toggle_mini)
         button(self.header, "Screenshot", app.btn_screenshot.invoke)
         self.send = button(self.actions, "Send", app.btn_send.invoke, bg=cyan, fg="#082233")
         self.fold = button(self.actions, "Collapse", self.collapse)
