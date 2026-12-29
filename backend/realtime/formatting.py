@@ -144,6 +144,12 @@ def definition_topics(question: str) -> list[str]:
         if not re.fullmatch(r"[\w.+#-]+(?: [\w.+#-]+){0,3}", name) or len(name) > 48:
             return []
         result.append(names.get(name.lower(), name))
+    # Expand shared nouns only for known pairs. Keep unrelated topic lists intact.
+    if len(result) == 2:
+        for left, right, noun in (("primary", "foreign", "keys"), ("vertical", "horizontal", "scaling")):
+            if (result[0].lower(), result[1].lower()) in {
+                    (left, right + " " + noun), (right, left + " " + noun)}:
+                result[0] += " " + noun
     return result
 
 
