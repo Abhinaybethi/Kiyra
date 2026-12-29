@@ -6,7 +6,7 @@ from realtime.backend_basics import repair
 
 _SWITCH = re.compile(
     r"(?:^|[.!?]\s+)(?:(?:let's|let us)\s+(?:move (?:on )?to (?:the )?|go to (?:the )?))?"
-    r"(?:next question|one last question|moving on|let's move on|let's get started|let us move on)"
+    r"(?:(?:here is the )?next question|one last question|moving on|let's move on|let's get started|let us move on)"
     r"\s*[.:!?,-]+\s*", re.I)
 _PERSONAL = re.compile(
     r"\b(?:did you (?:actually |personally )?(?:build|run|implement|measure|verify)|"

@@ -63,6 +63,13 @@ def normalize_terms(q):
 
 
 def scoped_type(q, analysis, default):
+    # Past implementation questions ask for reasoning unless code is explicit.
+    if (re.search(r"\bhow did you (?:initially |originally |first )?implement\b", q, re.I)
+            and not re.search(r"\b(?:code|snippet|pseudocode|write|generate|debug)\b|```", q, re.I)):
+        analysis.requires_code = False
+        analysis.project_related = True
+        analysis.intent = analysis.question_type = analysis.project_intent = "project_explanation"
+        return "conceptual"
     if re.search(r"which code editor|what ide (?:and|do)", q, re.I) and not _CODE.search(q):
         analysis.requires_code = False
         analysis.intent = analysis.question_type = "behavioral"

@@ -770,7 +770,7 @@ class StealthOverlayApp:
 
         self.btn_rec = self._btn(bar1, "⏺", self.toggle_recording,
                                  bg="#12351f", fg=self.accent_color,
-                                 font_size=13, padx=12, pady=4)
+                                 font_size=13, padx=12, pady=4, width=1)
         self.btn_rec.pack(side=tk.LEFT, padx=(8, 8))
 
         self.lbl_sysled = tk.Label(bar1, text="●", bg=self.panel_bg,
@@ -799,12 +799,12 @@ class StealthOverlayApp:
             ctrls, text="00:00", bg=self.green_bg, fg=self.accent_ink,
             font=(self.font_family, _fs(10), "bold"), padx=14, pady=6)
         self.lbl_timer.pack(side=tk.LEFT, padx=(0, 8))
-        self.btn_pin = self._btn(ctrls, "📌", lambda: self.toggle_pin(), font_size=9, padx=8, pady=4)
+        self.btn_pin = self._btn(ctrls, "📌", lambda: self.toggle_pin(), font_size=9, padx=8, pady=4, width=1)
         self.btn_pin.pack(side=tk.LEFT, padx=1)
         # The "▁" hide/show button was removed from the top-right cluster — it
         # duplicated the F9 hotkey and ate a slot in the compact preset. The
         # F9 hotkey (toggle_visibility) is unchanged.
-        self.btn_settings = self._btn(ctrls, "⚙", self.open_settings, font_size=11, padx=8, pady=4)
+        self.btn_settings = self._btn(ctrls, "⚙", self.open_settings, font_size=11, padx=8, pady=4, width=1)
         self.btn_settings.pack(side=tk.LEFT, padx=1)
         self.btn_close = self._btn(ctrls, "✕", self._on_close, fg=self.danger_color, font_size=11, padx=8, pady=4)
         self.btn_close.pack(side=tk.LEFT, padx=1)
@@ -993,7 +993,9 @@ class StealthOverlayApp:
                                       font_size=8, padx=8, pady=3)
         self.btn_features.pack(side=tk.RIGHT, padx=(4, 0))
 
-        # Manual row is always visible in this layout.
+        from top_layout import TopLayout
+        self.top_layout = TopLayout(self, footer)
+
         self._set_tab_active(False)
 
     def _build_features_panel(self):
@@ -2350,6 +2352,10 @@ class StealthOverlayApp:
         self.btn_send.config(
             state=tk.NORMAL if (self._can_send and not busy) else tk.DISABLED)
 
+        layout = getattr(self, "top_layout", None)
+        if layout and layout.active:
+            layout.send.configure(state=self.btn_send.cget("state"))
+
     def _ui_listening_started(self, payload: dict):
         self._listening_active = bool(payload.get("listening", True))
         self._server_state = payload.get("state") or "LISTENING"
@@ -2836,6 +2842,9 @@ class StealthOverlayApp:
         resize path used by the Settings dialog. Keeps `_large_panel` in sync so
         the Shift+Alt zoom toggle starts from the right state.
         """
+        layout = getattr(self, "top_layout", None)
+        if layout and layout.active:
+            layout.switch()
         if preset not in self._SIZE_FACTORS:
             preset = "normal"
         f = self._SIZE_FACTORS[preset]

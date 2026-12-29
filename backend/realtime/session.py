@@ -78,6 +78,7 @@ from realtime.coding_tasks import reference
 from realtime.answer_scope import direct, guide, normalize_terms, scoped_type
 from realtime.backend_basics import backend_answer
 from realtime.speaking import coach
+from realtime import ml_interview
 from realtime.ml_speech import short_example, spoken_ml
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime.portfolio import evidence as portfolio_evidence, selected
@@ -1762,8 +1763,10 @@ class LiveSession:
         original_question = question
         question = normalize_terms(question)
         question = focus(question) if not note and source != "screenshot" else question
+        ml_plan = None if note or source == "screenshot" else ml_interview.classify(question)
         try:
-            resolution = self._get_memory().resolve(question)
+            resolution = (Resolution.identity(question) if ml_plan and question != original_question
+                          else self._get_memory().resolve(question))
         except Exception:
             resolution = Resolution.identity(question)
         # Deterministic intent analysis (resolved question: follow-ups resolve
@@ -1785,6 +1788,7 @@ class LiveSession:
         route_experience(question, analysis)
         qtype = answer_type(resolution.resolved_question or question, analysis)
         qtype = scoped_type(question, analysis, qtype)
+        qtype = ml_interview.apply_kind(ml_plan, analysis, qtype)
         analysis.qtype = qtype  # surface to UI / logs
         per_type_max = settings.answer_max_tokens_by_type.get(
             qtype, settings.answer_max_tokens)
@@ -1885,7 +1889,11 @@ class LiveSession:
                 system, user_prompt, question, analysis, qtype, resolution)
             system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             system, user_prompt = guide(system, user_prompt, question, analysis)
-            system = coach(system, question, qtype, analysis, settings.answer_mode)
+            if ml_plan:
+                system, user_prompt, natural = ml_interview.prepare(
+                    ml_plan, question, context, project_evidence, resolution)
+            else:
+                system = coach(system, question, qtype, analysis, settings.answer_mode)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
@@ -1896,7 +1904,7 @@ class LiveSession:
             perf.mark("llm_request")
             llm_call_t = time.monotonic()
             metrics = {}
-            basic = backend_answer(question) if not note and source != "screenshot" else ""
+            basic = (ml_interview.closing(question) or backend_answer(question)) if not note and source != "screenshot" else ""
             if (natural and not note and source != "screenshot" and not resolution.followup
                     and not analysis.project_related and not getattr(self, "_interview_brief", "")):
                 basic = short_example(question)
@@ -2245,8 +2253,10 @@ class LiveSession:
         original_question = question
         question = normalize_terms(question)
         question = focus(question)
+        ml_plan = ml_interview.classify(question)
         try:
-            resolution = self._get_memory().resolve(question)
+            resolution = (Resolution.identity(question) if ml_plan and question != original_question
+                          else self._get_memory().resolve(question))
         except Exception:
             resolution = Resolution.identity(question)
         project_names, project_active, _gh = self._project_scope()
@@ -2265,6 +2275,7 @@ class LiveSession:
         route_experience(question, analysis)
         qtype = answer_type(resolution.resolved_question or question, analysis)
         qtype = scoped_type(question, analysis, qtype)
+        qtype = ml_interview.apply_kind(ml_plan, analysis, qtype)
         analysis.qtype = qtype
         per_type_top_k = settings.realtime_top_k_by_type.get(
             qtype, settings.realtime_top_k)
@@ -2344,7 +2355,11 @@ class LiveSession:
                 system, user_prompt, question, analysis, qtype, resolution)
             system, user_prompt = task_prompt(system, user_prompt, question, analysis)
             system, user_prompt = guide(system, user_prompt, question, analysis)
-            system = coach(system, question, qtype, analysis, settings.answer_mode)
+            if ml_plan:
+                system, user_prompt, natural = ml_interview.prepare(
+                    ml_plan, question, context, project_evidence, resolution)
+            else:
+                system = coach(system, question, qtype, analysis, settings.answer_mode)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
@@ -2352,7 +2367,7 @@ class LiveSession:
             spec_perf.mark("llm_request")
             llm_call_t = time.monotonic()
             metrics = {}
-            basic = backend_answer(question)
+            basic = ml_interview.closing(question) or backend_answer(question)
             if (natural and not resolution.followup and not analysis.project_related
                     and not getattr(self, "_interview_brief", "")):
                 basic = short_example(question)
