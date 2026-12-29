@@ -13,6 +13,10 @@ def repair(text):
         text = re.sub(r"\b(?:req|rec|react)\W+body\b", "req.body", text, flags=re.I)
     if re.search(r"associations?|hasOne|belongsTo", text, re.I):
         text = re.sub(r"\b(?:and |in )?sequilies\b", "in Sequelize", text, flags=re.I)
+    if re.search(r"\bhas\s*one\b", text, re.I) and re.search(r"\bbelongs\s*to\b", text, re.I):
+        text = re.sub(r"\bhas\s*one\b", "hasOne", text, flags=re.I)
+        text = re.sub(r"\bbelongs\s*to\b", "belongsTo", text, flags=re.I)
+        text = re.sub(r"\bin\s*sqlize\b", "in Sequelize", text, flags=re.I)
     if re.search(r"foreign keys?", text, re.I):
         text = re.sub(r"\bEnSQLJoyns\b", "and SQL JOINs", text, flags=re.I)
     for pattern, replacement in (
@@ -26,6 +30,45 @@ def repair(text):
 
 _DIFF = r"(?:what is the difference between|compare|differentiate between) "
 _ANSWERS = (
+    (r"(?:what is|define|explain) sequelize(?: in node js)?",
+     "Sequelize is an object-relational mapper for Node.js. It maps JavaScript models to tables in relational databases such as MySQL and PostgreSQL.\n"
+     "You can define relationships, query records and group writes in transactions.\n"
+     "For example, await User.findByPk(42) looks up a user by primary key and returns the user or null."),
+    (r"what is node js(?: and)? why (?:is it used|use it) for back ?end development",
+     "Node.js is a runtime built on V8 that runs JavaScript outside the browser.\n"
+     "Its event loop lets a server handle other requests while it waits for I/O.\n"
+     "For example, while one request waits for MySQL, another can fetch a cached response. Long CPU-heavy JavaScript can still block the event loop."),
+    (_DIFF + r"dependencies and dev ?dependencies(?: in package json)?",
+     "dependencies are packages the application needs at runtime. devDependencies support development, builds or testing.\n"
+     "For example, Express serves requests in production, while Jest runs tests during development or CI.\n"
+     "After building the app, npm ci --omit=dev can install just the runtime dependencies from the lockfile."),
+    (r"(?:what is routing in express(?: js)?(?: and how does it work)?|how does routing work in express(?: js)?)",
+     "Express routing matches an HTTP method and a URL path to a handler.\n"
+     "For example, app.get('/users/:id', getUser) handles GET /users/42. Express calls getUser with req.params.id set to '42'.\n"
+     "A POST to the same path needs its own matching route."),
+    (r"how does middleware execution work in express(?: js)?(?: and)? how can you use (?:it|middleware) for authentication and request validation",
+     "Express runs matching middleware in registration order. Each function can respond immediately or call next() to pass control along.\n"
+     "For example, on POST /expenses, authentication checks the token and returns 401 if it is invalid.\n"
+     "express.json() parses the body. A separate validator checks that amount is a positive number and returns 400 if it fails. Only valid requests reach the controller."),
+    (_DIFF + r"put (?:and|vs) patch(?: in (?:http|rest(?: apis?)?))?",
+     "PUT replaces the full representation of a resource. PATCH describes a partial change.\n"
+     "For example, if an expense has an amount and a category, PUT /expenses/42 sends both fields. PATCH can send just the new amount and keep the category.\n"
+     "PUT is idempotent. PATCH can be idempotent when setting a value, but incrementing it twice changes the result twice."),
+    (_DIFF + r"(?:route|path) parameters and query parameters(?: in express(?: js)?)?",
+     "Route parameters identify values in the URL path. Query parameters provide options after the question mark.\n"
+     "For example, GET /users/42/expenses?page=2 matches /users/:id/expenses.\n"
+     "req.params.id is '42' and req.query.page is '2'. The first identifies the user and the second selects a page."),
+    (r"what are the (?:three|3) states of a promise(?: and)? how does async (?:and )?await work with promises",
+     "A Promise starts pending and settles as fulfilled with a value or rejected with a reason.\n"
+     "An async function returns a Promise. await suspends only that function while other work can continue.\n"
+     "For example, await User.findByPk(42) returns the lookup result on success. If the query rejects, await throws and a surrounding try/catch can handle the error."),
+    (r"what is an orm(?:(?: and)? how does it help developers interact with relational databases)?",
+     "An object-relational mapper, or ORM, connects application objects to relational database tables. A model represents a table and an instance represents a row.\n"
+     "For example, Sequelize translates User.findByPk(42) into a SQL query. It also helps define relationships and manage transactions, while still allowing raw SQL."),
+    (_DIFF + r"inner join and left (?:outer )?join(?:(?: in| and) sql)?",
+     "INNER JOIN returns only matching rows. LEFT JOIN also keeps every row from the left table, filling unmatched columns on the right with NULL.\n"
+     "For example, suppose Ana has two orders and Ravi has none. Joining users to orders by user ID gives two rows with INNER JOIN and three with LEFT JOIN, including Ravi."),
+
     (r"what is node js and how is it different from javascript",
      "JavaScript is a programming language. Node.js is a runtime that executes JavaScript outside the browser.\n"
      "For example, Node.js provides HTTP and file APIs so JavaScript can run a backend server."),
@@ -61,7 +104,7 @@ _ANSWERS = (
      "One-to-one: User.hasOne(Profile) and Profile.belongsTo(User). Make Profile.userId unique.\n"
      "One-to-many: User.hasMany(Expense) and Expense.belongsTo(User). Multiple expenses can share the same userId.\n"
      "Many-to-many: Student and Course each use belongsToMany through Enrollment, which holds both foreign keys."),
-    (_DIFF + r"hasone and belongsto(?: in sequelize)?",
+    (_DIFF + r"hasone (?:and|vs) belongsto(?: in sequelize)?",
      "hasOne places the foreign key on the target model. belongsTo places it on the source model.\n"
      "User.hasOne(Profile) and Profile.belongsTo(User) both point to Profile.userId. A unique constraint on that column enforces at most one profile per user."),
     (r"what are primary keys foreign keys and sql joins(?: explain their purpose)?",
@@ -81,3 +124,24 @@ def backend_answer(question):
     # Strip acknowledgments only at a clear speech transition.
     key = re.sub(r"^(?:good|right) .+? (?:moving on then|let's move to express|so let's dig into it) ", "", key)
     return next((answer for pattern, answer in _ANSWERS if re.fullmatch(pattern, key)), "")
+
+
+def spoken_guidance(question, kind, requires_code):
+    """Short constraints for new backend prompts that have no direct answer."""
+    if requires_code or kind in {"coding", "sql", "debugging", "behavioral"}:
+        return ""
+    q = repair(question).lower()
+    if not re.search(r"\b(?:express|sequelize|node\.?js|node\.js|middleware|npm|promise[s]?|async|await|"
+                     r"orm|hasone|belongsto|patch|http|sql|joins?|foreign key|req\.)", q):
+        return ""
+    hints = ["Answer each requested part directly in spoken English. Start with the definition or distinction. "
+             "Use one shared concrete example with its outcome on a new line. Skip repeated summaries, filler "
+             "and unsupported personal claims. Respect explicit format and length requests."]
+    if re.search(r"hasone|belongsto|foreign key|association", q):
+        hints.append("Name the table and column. User.hasOne(Profile) and Profile.belongsTo(User) "
+                     "both use Profile.userId. Enforce one-to-one with a unique constraint.")
+    if re.search(r"middleware|validat|express\.json", q):
+        hints.append("Separate body parsing from schema validation. Show when to respond, call next() or forward errors.")
+    if re.search(r"promise|await", q):
+        hints.append("Explain fulfillment and rejection. Await suspends the async function, not the whole event loop.")
+    return "\n" + " ".join(hints)
