@@ -2967,7 +2967,11 @@ class StealthOverlayApp:
         try:
             mini = tk.Toplevel(self.root)
             mini.overrideredirect(True)
-            mini.geometry(f"56x56+{self._mini_pos[0]}+{self._mini_pos[1]}")
+            # Keep the panel's restore position separate from the bubble anchor.
+            x, y = self._mini_pos
+            if getattr(getattr(self, "top_layout", None), "active", False):
+                x, y = max(0, (self.root.winfo_screenwidth() - 56) // 2), 12
+            mini.geometry(f"56x56+{x}+{y}")
             mini.configure(bg=self.card_bg)
             mini.attributes("-topmost", True)
             btn = tk.Button(
