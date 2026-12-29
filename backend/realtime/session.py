@@ -494,6 +494,7 @@ class LiveSession:
         """Main WebSocket loop."""
         await self.send(EventType.SESSION_CONNECTED, {
             "live_prose_version": 1,
+            "expense_notes_version": 1,
             "session_id": self.session.id,
             "mode": self.session.mode,
             "profile": {

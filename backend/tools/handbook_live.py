@@ -101,6 +101,21 @@ async def ask(ws, q):
             first = perf_counter() - start
 
 
+def require_notes(hello):
+    if hello.get("expense_notes_version") != 1:
+        raise RuntimeError("Backend on port 8000 lacks the expected Expense Tracker version. "
+                           "Restart the Kiyra backend from this checkout before rerunning.")
+    print("Backend confirmed Expense Tracker notes v1")
+
+
+def check_route(number, data):
+    # Stable project-specific probes. Generic questions can legitimately use other routes.
+    route = data.get("rag")
+    if number in {1, 35, 45, 76, 101, 111} and route != "expense_notes":
+        raise RuntimeError(f"Q{number} used {route!r}, expected expense_notes. "
+                           "Check project selection and backend version.")
+
+
 async def run(pairs, output, prior=None):
     token = os.getenv("KIYRA_TEST_TOKEN") or os.getenv("KIYRA_AUTH_TOKEN")
     headers = {"Authorization": "Bearer " + token} if token else {}
@@ -120,13 +135,15 @@ async def run(pairs, output, prior=None):
     with output.open("x", encoding="utf-8") as out:
         print("Saving to", output.resolve())
         async with websockets.connect(url, **{key: headers}) as ws:
-            await asyncio.wait_for(receive(ws, {"session.connected"}), 15)
+            _, hello = await asyncio.wait_for(receive(ws, {"session.connected"}), 15)
+            require_notes(hello)
             await ws.send(json.dumps({"type": "interview.focus", "payload": {
                 "portfolio": ["expense"], "brief": "Expense Tracker project"}}))
             flagged = fast = replaced = 0
             timings = []
             for n, q, ref in pairs:
                 data, first, total = await asyncio.wait_for(ask(ws, q), 90)
+                check_route(n, data)
                 flags = review(n, data, first)
                 replaced += any("Project claim replaced" in f for f in flags)
                 if first is not None:
@@ -143,7 +160,7 @@ async def run(pairs, output, prior=None):
                     if first is not None and old.get("first_seconds") is not None:
                         row["first_delta_seconds"] = round(first - old["first_seconds"], 4)
                 print(json.dumps(row, ensure_ascii=False), file=out, flush=True)
-                print(n, total, flags, flush=True)
+                print(n, data.get("rag"), round(total, 3), flags, flush=True)
     if timings:
         print(f"Median first visible chunk {median(timings):.3f}s. Project claim replacements {replaced}.")
     print(f"{len(pairs)} completed, {fast} streamed within 1.5s, {flagged} flagged. Review all answers for accuracy.")

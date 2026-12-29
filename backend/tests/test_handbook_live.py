@@ -45,3 +45,15 @@ class HandbookTests(unittest.TestCase):
         path.read_text.return_value = "\n".join(rows[:-1] + rows[:1])
         with self.assertRaises(ValueError):
             live.baseline(path)
+
+    def test_outdated_server(self):
+        with self.assertRaisesRegex(RuntimeError, "Restart"):
+            live.require_notes({"live_prose_version": 1})
+        live.require_notes({"expense_notes_version": 1})
+
+    def test_session_580_routes(self):
+        for number, route in [(1, "portfolio"), (45, "query"), (101, "no-rag")]:
+            with self.assertRaisesRegex(RuntimeError, "expected expense_notes"):
+                live.check_route(number, {"rag": route})
+            live.check_route(number, {"rag": "expense_notes"})
+        live.check_route(92, {"rag": "query"})
