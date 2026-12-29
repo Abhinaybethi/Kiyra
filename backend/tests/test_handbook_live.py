@@ -34,3 +34,14 @@ class HandbookTests(unittest.TestCase):
         with patch.object(live, "extract_text", return_value="001. Question?\nAnswer"):
             with self.assertRaises(ValueError):
                 live.read_pairs("short.pdf")
+
+    def test_complete_baseline_required(self):
+        from unittest.mock import Mock
+        path = Mock()
+        rows = [json.dumps(dict(id=n, question="Q", reference="R", session=1, answer="A"))
+                for n in range(1, 113)]
+        path.read_text.return_value = "\n".join(rows)
+        self.assertEqual(len(live.baseline(path)), 112)
+        path.read_text.return_value = "\n".join(rows[:-1] + rows[:1])
+        with self.assertRaises(ValueError):
+            live.baseline(path)
