@@ -68,3 +68,28 @@ async def test_selected_project_keeps_backend_examples_and_closing(monkeypatch, 
         await asyncio.wait_for(session._answer_task, 5)
         answers = [e["payload"]["answer"] for e in session.ws.sent if e["type"] == "answer.generated"]
         assert expected in answers[-1]
+
+
+@pytest.mark.parametrize("q,terms", [
+    ("Let's dig a little deeper. What is middleware in Express? JS", ["next()", "401"]),
+    ("Compare GET? Post, PUD. Page. and Delete.", ["PUT /expenses", "PATCH /expenses", "DELETE"]),
+    ("How do GET, POST, PUT, Page and DELETE differ?", ["PATCH", "idempotent"]),
+    ("Explain React? forAmS, React. Query, and React. Body.", ["req.params.id", "req.query.notify", "req.body.amount"]),
+    ("How do request parameters, rec query and req body differ in Express?", ["req.params.id", "req.query.notify"]),
+    ("What are the types of relationships in SQL?", ["unique foreign key", "junction table"]),
+])
+def test_backend_speech_variants(q, terms):
+    answer = backend_answer(focus(q))
+    assert all(t in answer for t in terms)
+
+
+def test_no_overcorrection():
+    from realtime.ml_interview import closing
+    for q in ("Compare React Query and Redux", "What is a page in SQL?", "Explain React forms"):
+        assert focus(q) == q
+        assert not backend_answer(q)
+    q = focus("Compare GET, POST, PUD, Page and DELETE. Write code to handle them.")
+    assert "PATCH" in q and not backend_answer(q)
+    end = "We have come to the end of this interview. Thank you for taking the time to join this interview."
+    assert closing(end)
+    assert not closing(end + " What would you change?")
