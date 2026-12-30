@@ -1,0 +1,24 @@
+What does [0,1,2].filter(Boolean) return? Keep all numbers while removing only null and undefined.	[1,2]|zero is falsy|explicit nullish check
+A map uses an object as a key. Why does reading with a newly parsed copy fail and how would you fix it?	object identity|reuse reference or stable scalar key
+A Node script writes a log asynchronously and calls process.exit immediately. Explain the risk and fix.	pending write can be lost|await completion and allow natural exit
+A server sets a socket timeout but requests keep consuming resources. What should happen on timeout?	timeout is a notification|abort or destroy and clean up
+An HTTP response varies by Accept-Language. How should a shared cache separate English from Hindi?	Vary header|Accept-Language as cache selector
+A POST creates an order but the response is lost. How can a client retry without creating another order?	reuse idempotency key|atomic durable association|return stored outcome
+A table has scores 90,90,80. Compare RANK and DENSE_RANK for descending scores.	1 1 3|1 1 2|gap after tie
+An SQL UNION hides repeated events. What changed and which operator retains every row?	duplicate output rows eliminated|UNION ALL
+A parent update succeeds and a child insert fails inside a transaction. Why can a separate audit write still persist?	separate transaction or connection|pass same transaction to audit for atomicity
+Why might deleting a Sequelize paranoid record leave its email unavailable for a new registration?	soft deletion|unique index still covers row|restore or enforce active-only uniqueness
+A React input needs focus after it mounts. Which hook stores the DOM node and when should focus run?	useRef attached to input|effect or callback after mount
+A React effect reads tenantId but has an empty dependency list. Why does switching tenants show old data?	stale closure|include tenantId|guard late responses
+An upload URL expires after 60 seconds. How should a client handle a delayed upload rejected for expiry?	request a fresh authorized URL|bounded retry
+Why might a queue with ten consumers apply updates for one customer out of order? How would you enforce order?	concurrent completion differs|partition by customer and serialize or enforce sequence
+A new environment variable is set in a shell but an existing Node process sees its old value. Why and what fixes it?	process inherits environment on launch|restart with updated configuration
+An integration test depends on the current date. How do you test leap day deterministically?	freeze or inject clock|explicit leap date and expected result|restore isolated state
+A fraud model detects 8 out of 10 frauds and raises 12 false alerts. Calculate precision and recall.	8/20 or 40 percent|8/10 or 80 percent
+A classifier predicts 0.8 for 100 examples but just 50 are positive. Interpret calibration in this group.	expected about 80 positives|observed 50 percent|overconfident
+An embedding search returns near-duplicates from one page. How can you diversify results and evaluate the tradeoff?	deduplication or diversity reranking|measure source diversity and relevance
+A speech model returns correct words but loses punctuation. How can you measure punctuation quality separately?	align words|punctuation precision recall or F1
+Write JavaScript to return the first index of a negative number or -1. Include the empty case.	valid JS|first negative index|empty returns -1
+Write JavaScript to count adjacent equal pairs including overlaps. Show the result for [1,1,1].	valid JS|compare adjacent without skipping|result 2
+Write SQL to list unique non-null cities from shops(city) alphabetically.	distinct city|is not null|ascending order
+Write SQL to show the highest price per category from items(category,price) excluding null prices.	group by category|max price|filter null prices before grouping

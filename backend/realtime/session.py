@@ -80,6 +80,7 @@ from realtime.backend_basics import backend_answer, coverage_warnings, spoken_gu
 from realtime.speaking import coach
 from realtime import ml_interview
 from realtime.ml_speech import short_example, spoken_ml
+from realtime import qwen_candidate
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime import expense_context
 from realtime.portfolio import evidence as portfolio_evidence, selected
@@ -1913,6 +1914,14 @@ class LiveSession:
             if not topics and not ml_plan and not note and source != "screenshot":
                 system += spoken_guidance(question, qtype, analysis.requires_code)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
+            compact = (not note and source != "screenshot" and not topics and not project_evidence and not ml_interview.closing(question)
+                       and not getattr(self, "_interview_brief", "")
+                       and qwen_candidate.eligible(self.provider, question, analysis, resolution,
+                                                   qtype, settings.answer_mode))
+            if compact:
+                system, user_prompt, natural, per_type_temp, per_type_max = qwen_candidate.request(
+                    question, analysis.requires_code)
+
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
 
@@ -1923,14 +1932,16 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             basic = (ml_interview.closing(question) or backend_answer(question)) if not note and source != "screenshot" else ""
-            if (not basic and natural and not note and source != "screenshot" and not resolution.followup
+            if (not compact and not basic and natural and not note and source != "screenshot" and not resolution.followup
                     and not analysis.project_related and not getattr(self, "_interview_brief", "")):
                 basic = short_example(question)
+            if compact:
+                basic = ""
             if topics and basic:
                 topics = ()
                 rag_note = "backend_basics"
             stream = await self._answer_stream(
-                "" if topics else (basic or direct(question) or sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
+                "" if topics or compact else (basic or direct(question) or sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -2025,7 +2036,7 @@ class LiveSession:
             # Strip markdown decoration before it reaches the overlay: the
             # model emits **Thesis:** labels and inline backticks that render
             # as literal punctuation in the answer pane.
-            answer = plain_answer("".join(tokens))
+            answer = "".join(tokens).strip() if compact else plain_answer("".join(tokens))
             # A generation stopped by the token cap ends mid-sentence. Cut it
             # back to the last complete sentence so the candidate never reads
             # a broken sentence to the interviewer.
@@ -2061,7 +2072,7 @@ class LiveSession:
             issues = (coverage_warnings(question, answer) + project_warnings
                           + answer_issues(answer, question, qtype))
             issues.extend(evidence_warnings(analysis, context, project_evidence))
-            if metrics.get("finish_reason") == "length":
+            if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                 issues.append("Output limit reached")
             perf.mark("generation_complete")
             perf.span("generation_ms", first_token_t or llm_call_t)
@@ -2393,6 +2404,14 @@ class LiveSession:
             if not topics and not ml_plan:
                 system += spoken_guidance(question, qtype, analysis.requires_code)
             user_prompt = with_brief(user_prompt, getattr(self, "_interview_brief", ""))
+            compact = (not topics and not project_evidence and not ml_interview.closing(question)
+                       and not getattr(self, "_interview_brief", "")
+                       and qwen_candidate.eligible(self.provider, question, analysis, resolution,
+                                                   qtype, settings.answer_mode))
+            if compact:
+                system, user_prompt, natural, per_type_temp, per_type_max = qwen_candidate.request(
+                    question, analysis.requires_code)
+
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
@@ -2400,14 +2419,16 @@ class LiveSession:
             llm_call_t = time.monotonic()
             metrics = {}
             basic = ml_interview.closing(question) or backend_answer(question)
-            if (not basic and natural and not resolution.followup and not analysis.project_related
+            if (not compact and not basic and natural and not resolution.followup and not analysis.project_related
                     and not getattr(self, "_interview_brief", "")):
                 basic = short_example(question)
+            if compact:
+                basic = ""
             if topics and basic:
                 topics = ()
                 rag_note = "backend_basics"
             stream = await self._answer_stream(
-                "" if topics else basic or direct(question) or sql_definition(question) or reference(question),
+                "" if topics or compact else basic or direct(question) or sql_definition(question) or reference(question),
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -2487,14 +2508,14 @@ class LiveSession:
 
             if not abandoned and self._spec_released:
                 await self._flush_spec(request_id, spec_perf, llm_call_t)
-                answer = plain_answer("".join(self._spec_tokens))
+                answer = "".join(self._spec_tokens).strip() if compact else plain_answer("".join(self._spec_tokens))
                 answer = basic or (answer if natural else live_answer(answer, question, qtype, analysis.requires_code))
                 if not answer.strip():
                     raise AIProviderError("No answer generated. Check model availability and retry.")
                 issues = (coverage_warnings(question, answer) + project_warnings
                           + answer_issues(answer, question, qtype))
                 issues.extend(evidence_warnings(analysis, context, project_evidence))
-                if metrics.get("finish_reason") == "length":
+                if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                     issues.append("Output limit reached")
                 self._answers_generated += 1
                 spec_perf.mark("generation_complete")
