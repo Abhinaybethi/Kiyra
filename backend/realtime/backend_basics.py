@@ -5,8 +5,14 @@ import re
 def repair(text):
     if re.search(r"[`{};]|https?://", text):
         return text
-    if all(re.search(rf"\b{method}\b", text, re.I) for method in ("post", "put", "patch", "delete")):
-        text = re.sub(r"\bged\b", "GET", text, flags=re.I)
+    # Repair only complete spoken lists. "Page" and "React Query" are valid on their own.
+    text = re.sub(
+        r"\b(?:get|ged)\W+post\W+(?:put|pud)\W+(?:patch|page|pach)\W+(?:and\W+)?delete\b",
+        "GET, POST, PUT, PATCH and DELETE", text, flags=re.I)
+    prefix = r"(?:req|rec|react|request)\W+"
+    text = re.sub(
+        rf"\b{prefix}(?:params|parameters|perans|forams)\W+{prefix}query\W+(?:and\W+)?{prefix}body\b",
+        "req.params, req.query and req.body", text, flags=re.I)
     if re.search(r"\b(?:req|rec)\W+(?:params|perans|parameters)\b", text, re.I):
         text = re.sub(r"\b(?:req|rec)\W+(?:params|perans|parameters)\b", "req.params", text, flags=re.I)
         text = re.sub(r"\b(?:req|rec)\W+query\b", "req.query", text, flags=re.I)
@@ -20,7 +26,7 @@ def repair(text):
     if re.search(r"foreign keys?", text, re.I):
         text = re.sub(r"\bEnSQLJoyns\b", "and SQL JOINs", text, flags=re.I)
     for pattern, replacement in (
-        (r"\bnginex\b", "Nginx"), (r"\bpackage,\s*json\b", "package.json"),
+        (r"\bexpress\?js\b", "Express.js"), (r"\bnginex\b", "Nginx"), (r"\bpackage[?,.]\s*json\b", "package.json"),
         (r"\bexplainpromises\b", "Explain Promises"), (r"\basync,\s*await\b", "async/await"),
         (r"\bobjectrelationalmapper\b", "Object Relational Mapper"), (r"\bbackcend\b", "backend"),
     ):
@@ -70,22 +76,23 @@ _ANSWERS = (
      "For example, suppose Ana has two orders and Ravi has none. Joining users to orders by user ID gives two rows with INNER JOIN and three with LEFT JOIN, including Ravi."),
 
     (r"what is node js and how is it different from javascript",
-     "JavaScript is a programming language. Node.js is a runtime that executes JavaScript outside the browser.\n"
-     "For example, Node.js provides HTTP and file APIs so JavaScript can run a backend server."),
+     "JavaScript is a programming language. Node.js is a runtime built on V8 that executes JavaScript outside the browser.\n"
+     "For example, the browser provides the DOM to update a page. Node.js provides HTTP and file APIs to serve requests and read files."),
     (r"what is npm and what is the purpose of package json",
-     "npm installs and manages packages. package.json describes the project, scripts and dependency ranges.\n"
+     "npm is a package manager for JavaScript. It installs dependencies and runs project scripts.\npackage.json describes the project, scripts and dependency ranges.\n"
      "For example, npm install express adds Express to dependencies. package-lock.json records the resolved versions."),
     (r"what is express(?: js)? and what are its main features",
      "Express is a Node.js framework for building web applications and APIs.\n"
      "It provides routing, middleware and request and response helpers. For example, app.get('/expenses', handler) handles GET requests to /expenses."),
-    (r"what is middleware in express(?: js)?",
-     "Express middleware runs during the request-response cycle. It can change the request, send a response or call next() to continue.\n"
+    (r"(?:what is|define) middleware in express(?: js)?(?: and how does it work)?",
+     "Express middleware is a function that runs during the request-response cycle. It receives req, res and next.\n"
+     "Matching middleware runs in registration order. It can end the response or call next() to continue.\n"
      "For example, authentication middleware returns 401 for a missing token and calls next() after successful verification."),
-    (_DIFF + r"get post put patch (?:and )?delete",
-     "GET reads a resource.\nPOST submits data, often to create a resource.\n"
-     "PUT replaces the resource at a known URL or creates it if allowed.\nPATCH applies a partial update.\nDELETE removes the resource.\n"
-     "For example, PATCH /expenses/42 can change only the amount."),
-    (_DIFF + r"req params req query (?:and )?req body(?: in express(?: js)?)?",
+    (r"(?:what is the difference between|compare|explain|how do|differentiate between) (?:the )?(?:http methods )?get post put patch (?:and )?delete(?: differ| in (?:http|rest|rest apis))?",
+     "GET reads data. GET /expenses/42 retrieves expense 42.\nPOST submits data. POST /expenses creates a new expense.\n"
+     "PUT /expenses/42 replaces the full expense representation.\nPATCH /expenses/42 changes selected fields, such as the amount.\nDELETE /expenses/42 removes it.\n"
+     "GET, PUT and DELETE are idempotent. POST and PATCH are not guaranteed to be."),
+    (r"(?:what is the difference between|compare|explain|how do|differentiate between) req params req query (?:and )?req body(?: differ)?(?: in express(?: js)?)?",
      "req.params holds named values from the route path.\nreq.query holds values after the question mark.\n"
      "req.body holds the parsed request payload.\n\n"
      'Example: PATCH /expenses/42?notify=true with JSON {"amount": 500}.\n'
@@ -99,6 +106,11 @@ _ANSWERS = (
     (r"what is an orm (?:object relational mapper )?and why do we use it in backend development",
      "An ORM maps database tables to models and rows to objects. It reduces repetitive SQL and helps define relationships.\n"
      "For example, Sequelize translates User.findByPk(42) into a lookup by primary key."),
+    (r"what are the (?:different )?types of (?:associations|relationships) in sql(?: explain them)?",
+     "Relational databases model three common relationships.\n"
+     "One-to-one uses a unique foreign key, such as Profile.userId.\n"
+     "One-to-many lets multiple expenses reference the same user.\n"
+     "Many-to-many uses a junction table, such as Enrollment with studentId and courseId."),
     (r"what are the (?:different )?types of associations in sequelize(?: explain them)?",
      "Sequelize has four association methods for three common relationship types.\n"
      "One-to-one: User.hasOne(Profile) and Profile.belongsTo(User). Make Profile.userId unique.\n"
@@ -140,6 +152,10 @@ def spoken_guidance(question, kind, requires_code):
     if re.search(r"hasone|belongsto|foreign key|association", q):
         hints.append("Name the table and column. User.hasOne(Profile) and Profile.belongsTo(User) "
                      "both use Profile.userId. Enforce one-to-one with a unique constraint.")
+    if "req." in q:
+        hints.append("Use one request and trace each value from path, query string or parsed body to its exact Express property.")
+    if re.search(r"\b(?:get|post|put|patch|delete)\b", q) and re.search(r"http|rest|patch|delete", q):
+        hints.append("Use one resource URL. Distinguish full replacement from partial updates. Never invent HTTP verbs.")
     if re.search(r"middleware|validat|express\.json", q):
         hints.append("Separate body parsing from schema validation. Show when to respond, call next() or forward errors.")
     if re.search(r"promise|await", q):

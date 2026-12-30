@@ -82,6 +82,9 @@ def prepare(plan, question, context, evidence, resolution):
     return system, user, True
 
 def closing(question):
+    if re.fullmatch(r"we have come to the end of (?:this|the) interview[.!]\s+"
+                    r"thank you for taking the time to join this interview[.!]*", question.strip(), re.I):
+        return "Thank you for your time. I enjoyed the conversation."
     if re.fullmatch(r"(?:we have come to the end of (?:this|the) interview[.!] )?"
                     r"(?:thank you for taking the time to join this interview[.!] )?good ?bye[.!]*",
                     question.strip(), re.I):
