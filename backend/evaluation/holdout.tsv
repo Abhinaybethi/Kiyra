@@ -1,0 +1,100 @@
+A JS array contains [3,12,2]. What does default sort produce and how do you sort numerically?	12,2,3 lexicographic|numeric comparator a-b
+A form stores zero as a valid quota. Why does quota || 5 fail and what preserves zero?	zero falsy|nullish coalescing ??
+Two identical-looking objects fail strict equality. Why and how would you compare just their IDs?	reference identity|compare normalized id values
+A shallow copy of a cart shares its items. Why and how do you edit one item immutably?	nested references shared|copy array and changed item
+Why can const settings still change, and is Object.freeze recursive?	const fixes binding|freeze is shallow
+Predict log order for synchronous A, timer B at zero delay, resolved Promise C, synchronous D. Explain.	A D C B|microtask before timer after stack
+An async forEach finishes before uploads do. Give a sequential fix and a concurrent fix.	callback promises ignored|for of await|Promise.all with map
+One of three Promise.all jobs rejects. What happens to the others and how do you collect every outcome?	aggregate rejects|others continue|allSettled
+A callback loses this when passed as an argument. Explain two ways to retain the receiver.	call site|bind|wrapper calling object method
+A JSON response omits an undefined object property. What happens to undefined in arrays and how can you explicitly represent absence?	object key omitted|array null|explicit null
+A Node process reads a 4 GB export into RAM. How would you limit memory and handle a slow destination?	stream chunks|backpressure via pipeline or drain
+A synchronous CPU loop inside an async function stalls requests. Why and where should it run?	async does not offload CPU|worker thread or job worker
+An EventEmitter listener count grows per request. How do you confirm and fix the leak?	inspect listener counts|remove on lifecycle end or once
+A process receives SIGTERM during an HTTP request. Describe graceful shutdown and a deadline.	stop accepting|drain active requests then close resources|bounded timeout
+Two simultaneous requests mutate a module-level currentUser. How can identities mix and how do you isolate them?	shared state across awaits|request-local context
+A Node service needs three independent lookups and one dependent lookup. How would you schedule them?	run independent concurrently|await required results before dependent
+An API fans out 5000 fetches at once. Why can latency rise and how would you bound work?	resource saturation|bounded queue or concurrency pool
+A task uses setInterval every second but takes three seconds. How can runs overlap and how do you prevent it?	async work outlives interval|schedule after completion or guard
+How does Node resolve a relative file read versus a path built from the module location? Give a failure scenario.	cwd versus module directory|different launch folder|resolve from module
+A stream source fails halfway through writing a file. How would you prevent publishing a partial result?	propagate stream errors|temporary file|rename on success and clean up
+A static /users/me endpoint is matched by /users/:id. Why and what two fixes work?	route order|static first|constrain or validate and skip
+An Express handler sends a 400 then still inserts a row. Why and how do you stop it?	sending does not exit function|return or branch before write
+JSON arrives as an empty body on one route. What three request or middleware details would you check?	content type|parser order|actual payload
+A client submits page=0, page=abc or repeated page values. Specify validation before building a database query.	single scalar|positive integer|bound range and reject invalid
+Why might a DELETE return 204 once and 404 later yet remain idempotent?	same intended server state|responses may differ
+An API returns 202 for video processing. What does that promise and how can a client track completion?	accepted not complete|job ID or status URL
+A client caches a resource with an ETag. Explain a conditional read when unchanged.	If-None-Match|304|reuse cached representation
+Two clients edit version 7. How can HTTP preconditions prevent the second overwrite?	If-Match with version tag|atomic comparison and update|412 stale
+When should an API return 204 rather than 200 with JSON? What should a client avoid doing on 204?	no response content|skip JSON parsing
+A reverse proxy closes a long export before completion. How would you diagnose it and redesign delivery?	correlate proxy and app timeouts|background export|status and download
+A query uses WHERE deleted_at = NULL and returns nothing. Explain and repair it.	NULL comparison unknown|IS NULL
+Count users including those without orders. Which join and count expression avoid counting a phantom order?	left join from users|count non-null order ID
+A left join drops customers without paid orders after a WHERE status filter. How do you retain them?	WHERE removes null-extended rows|move right filter into ON
+Find categories whose total spending exceeds 1000 after excluding refunds. Which conditions go where?	WHERE before grouping|GROUP BY category|HAVING SUM
+Why can LIMIT 20 yield different rows on each request? Give a deterministic order for tied timestamps.	no guaranteed order|timestamp and unique ID
+A composite index covers tenant, status and date in that order. Compare a tenant-status lookup with date-only filtering.	leading prefix useful|date alone lacks prefix|verify plan
+A many-to-many join table accumulates duplicate memberships. How would you prevent them under concurrency?	unique pair constraint|handle conflicts or upsert
+A report joins orders to line items and double counts order totals. Explain the grain and fix it.	multiple rows per order|aggregate once per order or preaggregate
+Why does COUNT(discount) differ from COUNT(*) and what does AVG do with null discounts?	non-null versus all|AVG ignores null
+How can keyset pagination continue after (createdAt,id) in descending order? Explain ties.	earlier timestamp or equal timestamp with smaller id|same ordering and limit
+A transfer debits one account before the credit fails. Where does the transaction start and what must share it?	before debit|both writes same transaction|rollback failure
+Two transactions lock accounts in opposite order. Explain the failure and recovery.	deadlock|consistent lock ordering|retry aborted transaction safely
+A balance is read as 100 by two writers adding 10 and 20. Show the lost result and a safe update.	110 or 120 instead of 130|atomic increment or locking
+A Sequelize managed transaction catches a write failure and returns normally. What can go wrong and what should change?	callback success may commit|propagate failure|pass transaction to writes
+A Sequelize include silently removes parents with no children. What option and SQL behavior would you inspect?	required or nested where|outer join required false
+When would you choose a database constraint over model validation? Explain with two racing signups.	validation for feedback|DB unique authoritative|handle duplicate
+What happens to child rows when a parent is deleted under RESTRICT versus SET NULL?	RESTRICT blocks referenced delete|SET NULL clears nullable foreign key
+A decimal amount of 0.1 plus 0.2 fails exact comparison in JavaScript. Explain two storage options.	binary approximation|integer minor units|exact decimal
+A read replica shows an old value immediately after saving. Why and how do you guarantee read-your-writes?	replication lag|read primary or wait for replication
+A service has eight processes with a pool size of 20 each. What capacity might it demand and how do you budget it?	160 possible connections|reserve headroom and cap per process
+A React state setter runs twice with count + 1 in one click. Why might it add only one and how do you add two?	same render snapshot|two functional updaters
+A list uses the array index as key. Why do edits move after sorting and which key fixes it?	identity follows position|stable item ID
+A search for A finishes after AB and replaces the result. How do you prevent stale UI?	response race|abort or ignore stale request
+A React effect registers a window listener every render. What cleanup and dependency decisions matter?	remove same listener|declare reactive dependencies
+A memoized child rerenders when a parent passes a new object. Why and when is memoization worthwhile?	reference comparison|stabilize prop|measure cost
+How do you avoid storing a filtered list twice in React state? Explain when to use useMemo.	derive from source and filter|memoize expensive computation with dependencies
+An input starts undefined and later receives text. Explain the warning and give a controlled fix.	uncontrolled to controlled|start empty string with onChange
+React context updates rerender unrelated consumers. How can you reduce the work?	provider value identity|split contexts or stabilize values
+A modal should reset its draft when switching records. Give two React designs.	key by record|explicit reset on change or parent controlled draft
+A component mutates an array and sets the same reference. Why can the UI stay unchanged and how do you update it?	reference equality|new array without mutation
+A cache gets 1000 simultaneous misses for one key. Explain the spike and a mitigation.	stampede|coalesce requests or lock refresh
+A cache with a ten-minute TTL serves stale prices after edits. What write strategy and fallback would you use?	invalidate or update after commit|bounded TTL or authoritative read
+A queue delivers the same notification twice. How do you avoid two external sends?	stable event id|durable deduplication|provider idempotency or acknowledge crash window
+A job fails repeatedly on malformed input. How should retries differ from transient network failures?	permanent failure quarantine|bounded retry backoff for transient errors
+How can publishing a message after a database commit lose an event and how does an outbox help?	crash gap|outbox in same transaction|relay with deduplication
+A WebSocket reconnects after missing five updates. Design replay and duplicate handling.	sequence or cursor|replay or snapshot|deduplicate
+A room chat runs on three app instances. Why do some recipients miss messages and what shared mechanism helps?	local connections only|shared pubsub or adapter
+A queue backlog rises while CPU stays low. What would you measure before adding workers?	arrival and completion rates|I/O latency and downstream capacity
+A service retries a failing upstream immediately on every request. How does this worsen recovery and how would you limit it?	retry amplification|bounded backoff with jitter|timeout or circuit breaker
+Why might average latency improve while users still report severe delays? Name two metrics and a diagnostic cut.	tail distribution|p95 and p99|segment endpoint or workload
+A deployment passes a process check but database requests fail. Distinguish liveness and readiness.	running versus able to serve|readiness gates traffic|avoid restart loop
+A container loses uploaded files when replaced. Why and what should persist them?	ephemeral writable layer|volume or object storage
+A server works on localhost but the reverse proxy reports connection refused. What would you inspect in separate containers?	localhost scoped to container|service DNS port and bind address
+A worker runs out of memory only on large imports. How would you distinguish a leak from peak allocation?	compare retained memory after jobs|profile heap or RSS|batch or stream
+A database migration renames a column while two app versions run. Design a compatible rollout.	add new field|dual compatibility and backfill|remove old after cutover
+An old frontend references a removed JS bundle after deployment. How can caching and rollout prevent this?	version assets|retain previous bundles|revalidate HTML
+How do you test a retry loop without sleeping? Include success and exhaustion cases.	fake timers or injected delay|transient then success|bounded repeated failure
+A test passes alone and fails in a suite. Give two likely shared-state causes and isolation fixes.	two causes such as DB and global mock|reset fixtures and restore mocks
+A mock API always returns success. What confidence is missing and which tests would you add?	contract or integration gap|test failure and malformed responses|real boundary check
+An API supports multiple time zones. How would you test an end-of-month report boundary?	explicit reporting zone|inclusive start exclusive end|boundary fixtures
+A classifier sees 99 negative samples and one positive. What does always predicting negative score and what does it miss?	99 percent accuracy|zero positive recall|class imbalance
+A model flags 12 items with 9 true positives out of 15 actual positives. Compute precision and recall.	9/12 or 75 percent|9/15 or 60 percent
+Why does fitting a scaler before train-test splitting leak information? Describe the correct procedure.	test distribution influences transformation|fit train only|transform both with training parameters
+Repeated customers appear in training and validation. How do you estimate performance for entirely new customers?	group leakage|split by customer ID
+A forecasting model is validated by random shuffling. Why might that mislead and how would you evaluate it?	future information|chronological or rolling validation
+A document search returns relevant passages but the generated summary invents dates. How would you isolate the failure?	check retrieved context versus output|measure groundedness|cite or abstain
+Why can increasing retrieval top-k hurt answer quality and latency? What would you measure?	distractor context|more tokens|recall and answer quality plus timing
+An embedding model changes and search quality collapses. Why and what must be rebuilt?	incompatible vector spaces|reembed corpus and queries consistently|rebuild index
+A long document is split mid-sentence. Explain the benefit and cost of overlapping chunks.	retain boundary context|duplicate results and extra storage
+A speech recognizer mishears two technical terms but gets most words right. Which evaluation would expose this?	domain term error or slot accuracy|downstream task correctness|compare against labeled speech
+Write JavaScript to find the first nonrepeated character in a string. Return null if none and give complexity.	count then ordered scan|empty and repeated cases|linear time and map space
+Write a JavaScript function to deduplicate numbers while preserving first occurrence. State cost.	Set or seen map|preserve order|expected linear time and linear space
+Implement balanced parentheses for only round brackets in JavaScript. Explain why counting totals alone fails.	prefix balance never negative|end zero|counterexample and linear time
+Write JavaScript to merge two sorted numeric arrays without sorting again. Include duplicates and complexity.	two pointers|append remainder and preserve duplicates|linear combined time
+Write JavaScript to move zeroes to the end in place while preserving nonzero order. Give complexity.	stable write pointer|fill remaining zeroes|linear time constant extra space
+Write JavaScript to return the maximum sum of a length k contiguous window. Return null for invalid k.	validate k|rolling sum handles all-negative|linear time
+Write SQL to return customer IDs with at least two orders from orders(customer_id,id). Explain the filter.	SELECT customer_id|GROUP BY customer_id|HAVING COUNT at least 2
+Write SQL to list products with no sales from products(id) and sales(product_id). Handle nullable product_id.	correlated NOT EXISTS or anti join|NULL-safe explanation
+Write SQL to return each region’s most recent shipment from shipments(region,id,sent_at). Break time ties by highest id.	ROW_NUMBER partition by region or equivalent|descending timestamp then id|filter first row outside window
+Write SQL for each account’s running total from entries(account_id,id,amount) ordered by unique id. Explain the frame.	SUM OVER|partition by account and order id|unbounded preceding to current
