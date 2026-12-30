@@ -76,7 +76,7 @@ from realtime.adaptive import evidence_warnings, grounding, mode_for, retrieval_
 from realtime.mern import developer_prompt
 from realtime.coding_tasks import reference
 from realtime.answer_scope import direct, guide, normalize_terms, scoped_type
-from realtime.backend_basics import backend_answer, spoken_guidance
+from realtime.backend_basics import backend_answer, coverage_warnings, spoken_guidance
 from realtime.speaking import coach
 from realtime import ml_interview
 from realtime.ml_speech import short_example, spoken_ml
@@ -2058,7 +2058,8 @@ class LiveSession:
             answer = basic or (answer if natural else live_answer(answer, question, qtype, analysis.requires_code))
             if not answer.strip():
                 raise AIProviderError("No answer generated. Check model availability and retry.")
-            issues = answer_issues(answer, question, qtype) + project_warnings
+            issues = (coverage_warnings(question, answer) + project_warnings
+                          + answer_issues(answer, question, qtype))
             issues.extend(evidence_warnings(analysis, context, project_evidence))
             if metrics.get("finish_reason") == "length":
                 issues.append("Output limit reached")
@@ -2490,7 +2491,8 @@ class LiveSession:
                 answer = basic or (answer if natural else live_answer(answer, question, qtype, analysis.requires_code))
                 if not answer.strip():
                     raise AIProviderError("No answer generated. Check model availability and retry.")
-                issues = answer_issues(answer, question, qtype) + project_warnings
+                issues = (coverage_warnings(question, answer) + project_warnings
+                          + answer_issues(answer, question, qtype))
                 issues.extend(evidence_warnings(analysis, context, project_evidence))
                 if metrics.get("finish_reason") == "length":
                     issues.append("Output limit reached")

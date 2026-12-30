@@ -117,13 +117,13 @@ class Settings(BaseSettings):
     # Override with TRANSCRIPTION_INITIAL_PROMPT (no KIYRA_ prefix — this
     # Settings class sets no env_prefix).
     transcription_initial_prompt: str = (
-        "Kiyra, MERN stack, MongoDB, Mongoose, Express.js, React, Node.js, "
-        "JavaScript, useEffect, useState, JWT, Sequelize, hasOne, belongsTo, "
-        "hasMany, MySQL, TypeScript, WebSocket, FastAPI, Python"
+        "Kiyra, Express.js, req.params, req.query, req.body, GET POST PUT PATCH DELETE, "
+        "Node.js, React, JavaScript, Sequelize, hasOne, belongsTo, hasMany, JWT, "
+        "MySQL, MongoDB, FastAPI, Python, TypeScript"
     )
-    # Append the candidate's own project and skill names from the database so
-    # the hint matches the vocabulary of the interview actually being taken.
-    transcription_vocab_from_profile: bool = True
+    # The legacy vocabulary cache is process-wide. Only opt in for a private
+    # single-profile installation until lookups and cache keys are scoped.
+    transcription_vocab_from_profile: bool = False
 
     # ── Interview Listening Mode (Phase 5.4) ─────────────────────────────
     # The user, not VAD, decides where the question ends. A turn is only

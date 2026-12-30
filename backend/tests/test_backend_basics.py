@@ -93,3 +93,56 @@ def test_no_overcorrection():
     end = "We have come to the end of this interview. Thank you for taking the time to join this interview."
     assert closing(end)
     assert not closing(end + " What would you change?")
+
+
+def test_reordered_comparisons_with_new_phrasings():
+    from itertools import permutations
+    from realtime.backend_basics import coverage_warnings
+    for names in permutations(("GET", "POST", "PUT", "PATCH", "DELETE")):
+        q = "How are " + ", ".join(names) + " different?"
+        a = backend_answer(q)
+        assert all(n in a for n in names)
+        assert not coverage_warnings(q, a)
+    for fields in permutations(("req.query", "req.body", "req.params")):
+        q = "Could you explain " + " vs ".join(fields) + " in Express with an example?"
+        a = backend_answer(q)
+        assert "500" in a and "42" in a and "notify=true" in a
+        assert not coverage_warnings(q, a)
+
+
+def test_unclear_and_unrelated_terms():
+    from realtime.backend_basics import coverage_warnings
+    q = "Compare GET, PUD and DELETE"
+    assert "confirm" in backend_answer(q)
+    assert coverage_warnings(q, backend_answer(q))
+    assert not backend_answer("Explain React Query and Redux")
+    assert not backend_answer("Compare PATCH and DELETE. Include Express code.")
+    assert not backend_answer("Explain GET and POST in my project")
+    assert not backend_answer("Compare GET and POST and implement validation")
+    assert coverage_warnings("Compare req.query and req.body", "req.query is parsed")
+    assert coverage_warnings("Compare hasOne and belongsTo", "Just hasOne")
+    assert not coverage_warnings("Compare LEFT JOIN and INNER JOIN", "LEFT OUTER JOIN and INNER JOIN")
+
+
+@pytest.mark.asyncio
+async def test_unclear_method_is_not_sent_to_model():
+    import asyncio
+    import json
+    from test_interview_listening_mode import make_session
+
+    session = make_session()
+    session._portfolio = ("expense",)
+    await session._handle_text_message(json.dumps({
+        "type": "turn.send", "payload": {"text": "Compare PATCH, POST and PUD"}
+    }))
+    await asyncio.wait_for(session._answer_task, 5)
+    result = [e["payload"] for e in session.ws.sent if e["type"] == "answer.generated"][-1]
+    assert "confirm" in result["answer"]
+    assert "Unclear" in result["quality_warnings"][0]
+
+
+def test_default_speech_hints_do_not_query_shared_profiles():
+    from config import Settings
+    assert Settings.model_fields["transcription_vocab_from_profile"].default is False
+    hints = Settings.model_fields["transcription_initial_prompt"].default
+    assert all(name in hints for name in ("req.params", "req.query", "req.body", "PATCH"))
