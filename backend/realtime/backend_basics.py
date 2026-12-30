@@ -129,13 +129,102 @@ _ANSWERS = (
 )
 
 
+# Only accept complete comparison tasks. Preserve extra clauses for the model.
+_LIST = re.compile(
+    r"(?:(?:can|could|would) you )?(?:please )?"
+    r"(?:what(?: is| are|s) the differences? between|how (?:do|are)|explain(?: the differences? between)?|"
+    r"compare|differentiate(?: between)?|distinguish between|walk me through|when (?:do|should) (?:i|you) use) "
+    r"(?:the )?(?:http (?:methods|verbs) )?(.+?)"
+    r"(?: differ| different)?(?: in (?:express(?: js)?|http|rest(?: apis?)?))?"
+    r"(?: with (?:an? )?(?:examples?|use cases?))?"
+)
+_METHODS = {
+    "get": "GET reads a resource. GET /expenses/42 retrieves expense 42.",
+    "post": "POST submits data. POST /expenses can create an expense and return its new ID.",
+    "put": "PUT /expenses/42 replaces the full representation, including amount and category.",
+    "patch": "PATCH /expenses/42 can update only the amount and leave the category unchanged.",
+    "delete": "DELETE /expenses/42 removes that expense.",
+    "head": "HEAD /expenses/42 requests the headers of a GET without the response body.",
+    "options": "OPTIONS asks about communication options supported for a resource.",
+}
+_FIELDS = {
+    "params": "req.params contains named path values. With /expenses/:id, req.params.id is '42'.",
+    "query": "req.query contains query string values. Here req.query.notify is 'true', a string.",
+    "body": "req.body contains the parsed payload. Here req.body.amount is 500, a number.",
+}
+_CLARIFY = "Please confirm the term"
+
+
+def list_answer(key):
+    match = _LIST.fullmatch(key)
+    if not match:
+        return ""
+    words = [w for w in match[1].split() if w not in {"and", "vs", "versus", "or"}]
+    if len(words) < 2:
+        return ""
+    if all(w in _METHODS for w in words):
+        methods = list(dict.fromkeys(words))
+        if len(methods) < 2:
+            return ""
+        rows = [_METHODS[m] for m in methods]
+        if {"put", "patch"} <= set(methods):
+            rows.append("PUT is idempotent. PATCH can be idempotent when setting a value, "
+                        "but incrementing it twice changes the result twice.")
+        return "\n".join(rows)
+    if len(words) >= 4 and len(words) % 2 == 0 and all(
+            w in {"req", "request", "rec"} for w in words[::2]):
+        fields = list(dict.fromkeys(words[1::2]))
+        if len(fields) >= 2 and all(f in _FIELDS for f in fields):
+            url = "/expenses/42" if "params" in fields else "/expenses"
+            if "query" in fields:
+                url += "?notify=true"
+            example = ('PATCH ' + url + ' with JSON {"amount": 500}'
+                       if "body" in fields else 'GET ' + url)
+            rows = ["Take " + example + ".", *(_FIELDS[f] for f in fields)]
+            if "body" in fields:
+                rows.append("Register express.json() before the route. Validate the inputs separately.")
+            return "\n".join(rows)
+        unknown = [f for f in fields if f not in _FIELDS]
+        if len(unknown) == 1 and len(fields) >= 3 and unknown[0] in {"forams", "parms", "perms", "bodi", "quarry"}:
+            return f"{_CLARIFY} ‘{unknown[0]}’. Did you mean req.params, req.query and req.body?"
+    unknown = [w for w in words if w not in _METHODS]
+    if len(set(words) & _METHODS.keys()) >= 2 and len(unknown) == 1:
+        if unknown[0] in {"pud", "pach", "page", "push", "ged", "pet", "batch"}:
+            return f"{_CLARIFY} ‘{unknown[0]}’. Which HTTP method did you mean?"
+    return ""
+
+
+def coverage_warnings(question, answer):
+    """Check requested names only. Presence does not establish factual accuracy."""
+    if answer.startswith(_CLARIFY):
+        return ["Unclear technical term. Confirm the question"]
+    q = question.lower()
+    if not re.search(r"\b(?:difference|compare|explain|contrast|how|what|differentiate|distinguish)\b", q):
+        return []
+    terms = []
+    for pattern in (r"\breq\.(?:params|query|body)\b",
+                    r"\b(?:hasone|hasmany|belongsto(?:many)?)\b",
+                    r"\b(?:inner|left|right|full)(?: outer)? join\b"):
+        names = list(dict.fromkeys(re.findall(pattern, q)))
+        if len(names) > 1:
+            terms.extend(names)
+    if re.search(r"\b(?:http|patch|post|delete)\b", q):
+        methods = [m for m in _METHODS if re.search(rf"\b{m}\b", q)]
+        if len(methods) >= 2 and not re.search(r"\bget (?:a|an|the|my|your)\b", q):
+            terms.extend(methods)
+    missing = [name for name in terms if not re.search(
+        r"\b" + re.escape(name.replace(" outer join", " join")).replace(r"\ join", r"(?: outer)? join") + r"\b",
+        answer, re.I)]
+    return ["Missing comparison terms: " + ", ".join(missing)] if missing else []
+
+
 def backend_answer(question):
     if re.search(r"[{}`;]|https?://", question):
         return ""
     key = re.sub(r"[\s.,?!/()\-]+", " ", question.lower()).strip()
     # Strip acknowledgments only at a clear speech transition.
     key = re.sub(r"^(?:good|right) .+? (?:moving on then|let's move to express|so let's dig into it) ", "", key)
-    return next((answer for pattern, answer in _ANSWERS if re.fullmatch(pattern, key)), "")
+    return next((answer for pattern, answer in _ANSWERS if re.fullmatch(pattern, key)), "") or list_answer(key)
 
 
 def spoken_guidance(question, kind, requires_code):
@@ -160,4 +249,6 @@ def spoken_guidance(question, kind, requires_code):
         hints.append("Separate body parsing from schema validation. Show when to respond, call next() or forward errors.")
     if re.search(r"promise|await", q):
         hints.append("Explain fulfillment and rejection. Await suspends the async function, not the whole event loop.")
+    hints.append("For unfamiliar terms, ask a short clarification instead of guessing. "
+                 "Give every requested item its own line and check that the example agrees with the definition.")
     return "\n" + " ".join(hints)
