@@ -80,7 +80,7 @@ from realtime.backend_basics import backend_answer, coverage_warnings, spoken_gu
 from realtime.speaking import coach
 from realtime import ml_interview
 from realtime.ml_speech import short_example, spoken_ml
-from realtime import qwen_candidate
+from realtime import qwen_candidate, technical_v6
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime import expense_context
 from realtime.portfolio import evidence as portfolio_evidence, selected
@@ -1926,6 +1926,7 @@ class LiveSession:
                 system, user_prompt, natural, per_type_temp, per_type_max = qwen_candidate.request(
                     question, analysis.requires_code)
 
+            system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
 
@@ -1969,6 +1970,7 @@ class LiveSession:
             )
             stream = expense_context.guarded(stream, topics, project_warnings)
             stream = check_usage(stream, question, (project_evidence or "") + "\n" + (context or ""))
+            stream = technical_v6.guard(stream, question, project_warnings)
             perf.span("llm_request_ms", llm_call_t)
 
             self._set_state(RealtimeState.STREAMING_ANSWER)
@@ -2086,7 +2088,7 @@ class LiveSession:
                 raise AIProviderError("No answer generated. Check model availability and retry.")
             issues = (coverage_warnings(question, answer) + project_warnings
                           + answer_issues(answer, question, qtype))
-            issues.extend(evidence_warnings(analysis, context, project_evidence))
+            issues.extend(evidence_warnings(analysis, context, project_evidence) + technical_v6.warnings(answer))
             if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                 issues.append("Output limit reached")
             perf.mark("generation_complete")
@@ -2427,6 +2429,7 @@ class LiveSession:
                 system, user_prompt, natural, per_type_temp, per_type_max = qwen_candidate.request(
                     question, analysis.requires_code)
 
+            system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
@@ -2456,6 +2459,7 @@ class LiveSession:
             )
             stream = expense_context.guarded(stream, topics, project_warnings)
             stream = check_usage(stream, question, (project_evidence or "") + "\n" + (context or ""))
+            stream = technical_v6.guard(stream, question, project_warnings)
             spec_perf.span("llm_request_ms", llm_call_t)
             self._set_state(RealtimeState.STREAMING_ANSWER)
 
@@ -2529,7 +2533,7 @@ class LiveSession:
                     raise AIProviderError("No answer generated. Check model availability and retry.")
                 issues = (coverage_warnings(question, answer) + project_warnings
                           + answer_issues(answer, question, qtype))
-                issues.extend(evidence_warnings(analysis, context, project_evidence))
+                issues.extend(evidence_warnings(analysis, context, project_evidence) + technical_v6.warnings(answer))
                 if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                     issues.append("Output limit reached")
                 self._answers_generated += 1

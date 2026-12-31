@@ -20,6 +20,8 @@ MODEL = "qwen3.5:4b"
 
 
 def arms():
+    if os.getenv("KIYRA_V6") == "1":
+        return ("v5", "v6")
     return ("v4", "v5") if os.getenv("KIYRA_V5") == "1" else ("plain", "kiyra")
 
 
@@ -34,10 +36,15 @@ def bank(replay=False):
             previous.update(line.split("\t")[0].casefold() for line in
                             (folder/"v4.tsv").read_text(encoding="utf8").splitlines())
             filename = "v5.tsv"
+        size = 24
+        if os.getenv("KIYRA_V6") == "1":
+            previous.update(line.split("\t")[0].casefold() for line in
+                            (folder/"v5.tsv").read_text(encoding="utf8").splitlines())
+            filename, size = "v6.tsv", 100
         rows = [line.split("\t") for line in
                 (folder / filename).read_text(encoding="utf8").splitlines()]
         names = {q.casefold() for q, _ in rows}
-        if len(rows) != 24 or len(names) != 24 or names & previous:
+        if len(rows) != size or len(names) != size or names & previous or any(not all(r.split("|")) for _, r in rows):
             raise ValueError("Invalid or duplicate trial questions")
         return [(q, rubric.split("|")) for q, rubric in rows]
     if os.getenv("KIYRA_V3") == "1" and not replay:
@@ -97,15 +104,21 @@ def score(folder, review, replay=False):
     if os.getenv("KIYRA_V4") == "1":
         from realtime.qwen_candidate import exact
         from realtime.verified import solve
-        verified = {n for n,(q,_) in enumerate(rows,1) if candidate == "v5" and solve(q) is not None}
+        verified = {n for n,(q,_) in enumerate(rows,1) if candidate in ("v5", "v6") and solve(q) is not None}
         numeric = {n for n,(q,_) in enumerate(rows,1) if n not in verified and exact(q) is not None}
         groups = {"calculation": numeric, "other": set(range(1,len(rows)+1))-numeric-verified}
-        if candidate == "v5":
+        if candidate in ("v5", "v6"):
             groups["JS/SQL supported"] = verified
+        if candidate == "v6":
+            groups["technical"] = groups.pop("other")
         for name, ids in groups.items():
             print(name, len(ids), "questions", {arm:len(ok & ids) for arm,ok in passed.items()})
     for arm in passed:
         times = [results[f"{n}:{arm}"]["first"] for n in range(1,len(rows)+1)]
+        if candidate == "v6":
+            valid = [v for v in times if v is not None]
+            print(arm, "median first", round(statistics.median(valid), 3) if valid else None,
+                  "output flags", sum(b.blocked(results[f"{i}:{arm}"]) for i in range(1,len(rows)+1)))
         print(arm, len(passed[arm]), "/", len(rows), "correct, first chunk within 1.5s",
               sum(t is not None and t <= 1.5 for t in times))
         if os.getenv("KIYRA_V3") == "1" or os.getenv("KIYRA_V4") == "1":
@@ -136,7 +149,7 @@ async def run(folder, replay=False):
     if os.getenv("KIYRA_V3") == "1":
         meta["version"] = 3
     if os.getenv("KIYRA_V4") == "1":
-        meta["version"] = 5 if arms()[1] == "v5" else 4
+        meta["version"] = {"v6": 6, "v5": 5}.get(arms()[1], 4)
     manifest = folder/"manifest.json"
     if manifest.exists() and b.read(manifest) != meta:
         raise ValueError("Changed trial. Use a new --out folder.")
@@ -153,7 +166,8 @@ async def run(folder, replay=False):
                     continue
                 print(label, flush=True)
                 with contextlib.redirect_stdout(io.StringIO()):
-                    with patch.dict(os.environ, KIYRA_V5="1" if arm == "v5" else "0"):
+                    with patch.dict(os.environ, KIYRA_V5="1" if arm in ("v5", "v6") else "0",
+                                    KIYRA_V6="1" if arm == "v6" else "0"):
                         row = await asyncio.wait_for(b.generate(provider,q,arm != "plain"),120)
                 if not row["answer"].strip():
                     raise RuntimeError("Empty response. Resume to retry.")
@@ -180,7 +194,14 @@ if __name__ == "__main__":
     parser.add_argument("--v3", action="store_true")
     parser.add_argument("--v4", action="store_true")
     parser.add_argument("--v5", action="store_true", help="Compare V4 against V5")
+    parser.add_argument("--v6", action="store_true", help="Compare V5 against V6 on 100 questions")
     args = parser.parse_args()
+    os.environ["KIYRA_V6"] = "1" if args.v6 else "0"
+    if args.v6:
+        if args.v5 or args.v4 or args.v3 or args.replay:
+            parser.error("Use --v6 alone")
+        args.v5 = True
+        args.out = args.out or Path.home()/"KiyraQwenV6"
     os.environ["KIYRA_V5"] = "1" if args.v5 else "0"
     if args.v5:
         if args.v4 or args.v3 or args.replay:
