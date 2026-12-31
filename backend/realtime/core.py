@@ -95,12 +95,16 @@ def prepare(system, question, compact, project, code):
                          "plainly. Label hypothetical examples and never invent results."), []
     if compact:
         system = ("Answer directly in natural spoken language. Cover each requested part in order. "
-                  "Give the conclusion first, then the reason. Use a short separate example when useful. "
+                  "Start with the answer itself. Skip introductions, analogies, restatements and closing summaries. "
                   "Avoid personal claims. State assumptions or ask for missing information.")
+    if compact and not implementation(question, code):
+        system += (" Aim for 3-5 short sentences unless more depth is requested. "
+                   "Use one brief example on a separate line when useful. "
+                   "Do not write code unless requested. Preserve essential conditions and limitations.")
     if implementation(question, code):
         system += ("\nProvide one complete implementation in the requested language. Preserve identifiers, "
                    "schema and constraints. Check edge cases and example outputs before answering. "
-                   "Include requested complexity. No alternative drafts.")
+                   "Include requested complexity, separating output from auxiliary space. No alternative drafts. Unless requested, omit sample tables, test data, and line-by-line walkthroughs.")
     if technical_v6.schema(question):
         system += "\nUse only the given tables and columns. Filter groups with HAVING when appropriate."
     facts = retrieve(question)
