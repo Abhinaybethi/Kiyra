@@ -119,6 +119,8 @@ class ProfileTests(TestCase):
         payload = sent[0]
         self.assertEqual(payload["model"], "qwen2.5-coder:7b")
         self.assertNotIn("think", payload)
+        self.assertNotIn("num_batch", payload["options"])
+        self.assertNotIn("num_ubatch", payload["options"])
         self.assertIn("foreign key on the target", payload["messages"][0]["content"])
         self.assertIn(check.QUESTIONS[2], payload["messages"][-1]["content"])
         self.assertEqual(row["finish"], "stop")
