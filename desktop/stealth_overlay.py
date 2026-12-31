@@ -2202,6 +2202,13 @@ class StealthOverlayApp:
                     if self._is_stale_request(rid):
                         print(f"[UI] Answer completion skipped (stale request {rid})")
                     else:
+                        path = payload.get("answer_path") or {}
+                        if path:
+                            print("[ANSWER_PATH] profile=%s route=%s configured=%s/%s missing_literals=%s"
+                                  % (path.get("profile"), path.get("route"), path.get("provider"),
+                                     path.get("model"), path.get("missing_literals", "n/a")))
+                        else:
+                            print("[ANSWER_PATH] Backend did not report routing. Check backend version.")
                         self._ui_update_answer(payload)
                 elif ev_type == "answer.cancelled":
                     self._ui_cancel_answer(payload)
