@@ -94,7 +94,7 @@ async def generate(provider, question, pipeline):
 
 def blocked(row):
     return (not row["answer"].strip() or row["finish"] in ("length", "max_tokens") or row["answer"].count("```") % 2 != 0 or
-            any(x in row["warnings"] for x in ("Output limit reached", "Unfinished code block")))
+            any(x in row["warnings"] for x in ("Output limit reached", "Unfinished code block", "SQL schema mismatch")))
 
 
 def blind(folder, bank, results):

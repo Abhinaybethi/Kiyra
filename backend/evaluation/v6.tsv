@@ -1,0 +1,100 @@
+Why can a Promise chain recover after catch returns a plain string?	catch returns chained promise|fulfilled with string
+When Promise.resolve(9).then(null) settles, what does a later handler receive?	9|nonfunction ignored
+A then handler returns a pending Promise. When can the next fulfillment handler run?	wait for returned promise|only after fulfillment
+What does Promise.allSettled preserve when one operation fails?	outcome per input|input order|rejection reason
+What is the difference between Promise.any and Promise.race on an early rejection?	any seeks fulfillment|race first settlement
+Explain why a Promise executor logs before the next synchronous statement but a then handler logs later.	executor synchronous|handler microtask
+Which value reaches catch when a then callback throws new Error('bad')?	thrown error|returned promise rejects
+What does a JS async function returning Promise.resolve('ok') fulfill with?	ok|adopts inner outcome
+How do two separate then calls on the same promise differ from chaining them?	independent handlers see original|chain sees previous result
+Why is Promise.resolve(load()) unable to catch a synchronous throw from load?	arguments evaluated first|defer via then or try
+In JS what is the difference between Array.find and Array.some on no match?	undefined|false
+How does a Map distinguish numeric key 1 and string key '1'?	distinct keys|no string coercion
+Why can Array.includes locate NaN where indexOf cannot?	SameValueZero|strict equality fails
+What does typeof null produce and how do you test specifically for null?	object|strict equality
+What happens to a default parameter when its argument is null versus undefined?	null preserved|undefined triggers default
+Why does accessing a let binding before its declaration throw?	temporal dead zone|uninitialized until declaration
+What does a JS Set of two separately constructed empty arrays contain?	size two|reference identity
+How does a JS generator behave after it has finished when next is called again?	done true|value undefined
+What happens to a JavaScript array when its length is reduced from four to two?	truncation|first two kept
+What is the result of Boolean('false') in JS and why?	true|nonempty string
+In Express what does next('router') do in a mounted router with a parent fallback?	exit router|resume parent
+When Express middleware calls next() and then logs a message, can downstream synchronous code log first?	yes|next invokes downstream before returning
+Why must Express distinguish req.originalUrl from req.url inside mounted middleware?	original retained|mount prefix may be removed
+How can identical Express route paths handle both a listing and a creation request?	different methods|GET and POST handlers
+An Express error handler sees res.headersSent true. How should it forward the failure?	next with error|avoid second response
+Why can Express return a normal 404 without invoking error middleware?	no matching responder|regular fallback after routes
+What happens to a rejected returned Promise in an Express 5 route?	automatic error propagation|error middleware
+An endpoint responds with 405. What information should Allow provide?	supported methods|target resource
+When would HTTP 303 help after a browser submits a form?	redirect followup retrieval|avoid repost on refresh
+What is the difference between an HTTP response Content-Type and request Accept?	actual representation type|client preferences
+Why can a React effect depending on a freshly created options object rerun every render?	reference changes|move creation inside or stabilize
+How should a React effect managing a WebSocket react to a changed server URL?	URL dependency|close old|open new
+Why does an async useEffect callback fail to supply normal cleanup?	returns promise|inner async function|synchronous cleanup return
+A React effect starts a repeating poll. How should development Strict Mode affect your cleanup design?	extra setup cleanup cycle|cancel interval
+What happens if a React useMemo callback mutates its props during sorting?	input mutation|copy first|keep calculation pure
+Can useMemo guarantee that an object stays alive for a component's entire lifetime?	no|performance cache may be discarded
+What is the difference between useCallback and useMemo in React?	function identity|calculation result
+A React click queues setN(v=>v+5) then setN(1). Starting at 3 what remains?	1|later replacement
+Why does logging a React state variable just after calling its setter show the old value?	render snapshot|later render
+How can a React interval increment state without resubscribing on every tick?	functional updater|cleanup|avoid captured count dependency
+Can SQL UNION combine two queries returning different column counts?	no|aligned columns compatible types
+How do you guarantee ordering across two SQL result sets combined with UNION ALL?	outer order by|no implicit order
+Which SQL set operator keeps rows common to both queries and how are duplicates treated by default?	intersect|duplicates eliminated
+Why can adding an extra source label to each SQL UNION branch change the number of rows?	full row comparison|different labels prevent deduplication
+What does SQL COUNT(*) return for an empty input without GROUP BY compared with SUM(amount)?	zero|null
+Why can a SQL GROUP BY query return no rows while COUNT(*) without grouping gives one row?	empty input no groups|global aggregate
+In SQL how can a table contain multiple employees with the same name yet unique IDs?	primary key ID|name unconstrained
+What does a correlated SQL subquery refer to outside itself?	outer columns|per outer row logical dependency
+Explain why SQL BETWEEN 5 AND 9 includes the endpoints.	greater or equal 5|less or equal 9
+How does ROW_NUMBER differ from RANK for tied scores?	distinct sequential numbers|shared rank and gaps
+Write SQL to return the cheapest fare per carrier from flights(carrier, fare).	group carrier|min fare
+Write SQL to list authors with exactly two books using books(id, author_id).	group author_id|having count equals two
+Write SQL to find distinct nonempty city names using offices(id, city).	distinct city|exclude null and empty
+Write SQL to list IDs with negative stock using inventory(item_id, quantity).	select item_id|quantity less than zero
+Write SQL to calculate the average rating per film for films with at least five non-null ratings using reviews(film_id, rating).	group film|avg|count rating at least five
+Write SQL to list matching shipment IDs and vendor names using shipments(id, vendor_id) and vendors(id, name).	join vendor_id to id|correct projection
+Write SQL to count unresolved cases per team using tickets(team, resolved_at).	is null|group team|count rows
+Write SQL to find the highest paid salary below the global maximum using payroll(id, salary).	max|strictly below maximum subquery
+Write SQL to show total hours by staff member for approved rows using logs(staff_id, hours, approved) where approved is 1.	filter approved|group staff|sum hours
+Write SQL to return every tied maximum score row from attempts(id, score).	global max|all ties
+Why might writing to a Node stream return false even though it accepted the chunk?	backpressure|wait for drain
+What is the difference between process.cwd() and __dirname in Node CommonJS?	working directory|module directory
+What happens when a Node EventEmitter emits an error event with no error listener?	throw|may terminate if uncaught
+How does CommonJS caching affect repeated requires of the same resolved file?	reuse exports|normally runs once
+How do you avoid holding the Node event loop open solely for a housekeeping timer?	unref|timer may never run
+Why can a scheduled Node callback see a newer object property than existed at scheduling time?	reference shared|read when callback runs
+How should a Sequelize managed transaction treat an explicitly thrown validation failure?	rollback|reject transaction promise
+Why can eager loading two independent one-to-many collections multiply SQL rows?	combinations per parent|separate or preaggregate
+How does a database savepoint differ from committing a transaction?	partial rollback marker|no final commit
+What makes a database foreign key nullable for an optional relationship?	column permits null|non-null references enforced
+A classifier predicts every example positive. What is precision in terms of prevalence?	equals positive fraction|nonempty dataset
+With no actual positives is recall defined by the standard formula?	zero denominator|state convention
+Why can raising a binary decision threshold reduce recall?	fewer predicted positives|true positives cannot increase
+How can two classifiers with identical accuracy have very different precision?	same total correct|different TP and FP mix
+A classifier has perfect precision but low recall. Describe the mistakes it makes.	no false positives|many missed positives
+Why keep a separate validation set for selecting a probability threshold?	avoid test tuning|final independent evaluation
+What does a confusion matrix diagonal represent when both axes use the same label order?	correct predictions|per class
+Explain why mean absolute error is less affected by outliers than mean squared error.	linear penalty|quadratic penalty
+How can exact duplicate documents distort a retrieval evaluation?	redundant hits or leakage|deduplicate by source or content
+Why can a model with good ranking still have poorly calibrated probabilities?	ordering distinct from likelihood|frequency example or calibration check
+Write JS to count negative numbers in an array without changing it.	exclude zero|empty case|input unchanged
+Write JS to interleave two arrays while keeping extra elements from the longer array.	alternate|preserve tail|empty handled
+Write JS to return an array of adjacent differences, next minus current.	correct order|length n minus one|empty handled
+Write JS to find the last nonempty string in an array or null.	reverse or equivalent|skip empty|null fallback
+Write JS to test if two integer arrays match element by element.	length check|position comparison
+Write JS to group words by length using Map.	map keyed by length|preserve all words
+Write JS to remove every occurrence of a given integer without modifying the input.	new array|exclude target|retain order
+Write JS to find the sum of the main diagonal of a square matrix.	index i i|sum|empty zero
+Write JS to split an array into consecutive pairs keeping a final singleton.	step two|odd tail|empty
+Write JS to check whether integers are strictly decreasing.	adjacent comparison|reject equality
+Evaluate [-3,1,2].map(x => x * -2).filter(x => x < 0).	6 -2 -4|negative two and negative four
+What does [7,7,1].filter(v => v === 7).map(v => v - 8) return?	two sevens|two negative ones
+Promise.resolve(15).then(x => { return x + 9; }).then(console.log)	24|explicit return
+What is logged by Promise.resolve(3).then(t => { t * 12 }).then(console.log)?	undefined|no return
+SQL rows: [6, NULL, 6, 9]. Find SUM(DISTINCT v) and AVG(v).	15|7
+SQL values: [-9, 2, NULL]. Compare MIN(x) and COUNT(x).	negative nine|two
+Evaluate (121 - 33) * 3 / 8.	33
+Calculate 8 - (9 * 7) / 2.	negative 23.5
+Calculate precision and recall for 28 true positives, 7 false positives and 12 false negatives.	80 percent|70 percent
+Given 9 true positives, 3 false positives and 9 false negatives, compute precision and recall.	75 percent|50 percent
