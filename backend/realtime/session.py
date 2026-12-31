@@ -80,7 +80,7 @@ from realtime.backend_basics import backend_answer, coverage_warnings, spoken_gu
 from realtime.speaking import coach
 from realtime import ml_interview
 from realtime.ml_speech import short_example, spoken_ml
-from realtime import qwen_candidate, technical_v6, answer_path
+from realtime import qwen_candidate, technical_v6, answer_path, core
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime import expense_context
 from realtime.portfolio import evidence as portfolio_evidence, selected
@@ -1926,7 +1926,14 @@ class LiveSession:
                 system, user_prompt, natural, per_type_temp, per_type_max = qwen_candidate.request(
                     question, analysis.requires_code)
 
-            system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
+            use_core = core.active(self.provider)
+            sources = []
+            if use_core:
+                system, sources = core.prepare(
+                    system, question, compact, bool(project_evidence or analysis.project_related or topics),
+                    analysis.requires_code)
+            else:
+                system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
 
@@ -1960,6 +1967,8 @@ class LiveSession:
                 self.provider, original_question, normalized_question, question,
                 resolution.resolved_question, user_prompt, direct=bool(local_answer),
                 compact=compact, exact=exact is not None)
+            if use_core:
+                runtime.update(profile=core.profile(), sources=[] if local_answer else sources)
             if local_answer:
                 metrics["finish_reason"] = "stop"
             stream = await self._answer_stream(
@@ -2094,6 +2103,8 @@ class LiveSession:
                 raise AIProviderError("No answer generated. Check model availability and retry.")
             issues = (coverage_warnings(question, answer) + project_warnings
                           + answer_issues(answer, question, qtype))
+            if use_core and not local_answer:
+                issues.extend(core.warnings(question, answer, analysis.requires_code))
             issues.extend(evidence_warnings(analysis, context, project_evidence) + technical_v6.warnings(answer))
             if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                 issues.append("Output limit reached")
@@ -2436,7 +2447,14 @@ class LiveSession:
                 system, user_prompt, natural, per_type_temp, per_type_max = qwen_candidate.request(
                     question, analysis.requires_code)
 
-            system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
+            use_core = core.active(self.provider)
+            sources = []
+            if use_core:
+                system, sources = core.prepare(
+                    system, question, compact, bool(project_evidence or analysis.project_related or topics),
+                    analysis.requires_code)
+            else:
+                system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
@@ -2457,6 +2475,8 @@ class LiveSession:
                 self.provider, original_question, normalized_question, question,
                 resolution.resolved_question, user_prompt, direct=bool(local_answer),
                 compact=compact, speculative=True)
+            if use_core:
+                runtime.update(profile=core.profile(), sources=[] if local_answer else sources)
             if local_answer:
                 metrics["finish_reason"] = "stop"
             stream = await self._answer_stream(
@@ -2547,6 +2567,8 @@ class LiveSession:
                     raise AIProviderError("No answer generated. Check model availability and retry.")
                 issues = (coverage_warnings(question, answer) + project_warnings
                           + answer_issues(answer, question, qtype))
+                if use_core and not local_answer:
+                    issues.extend(core.warnings(question, answer, analysis.requires_code))
                 issues.extend(evidence_warnings(analysis, context, project_evidence) + technical_v6.warnings(answer))
                 if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                     issues.append("Output limit reached")

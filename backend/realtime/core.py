@@ -1,0 +1,126 @@
+"""Opt-in local profiles and bounded, source-linked technical guidance."""
+import os
+import re
+from realtime import technical_v6
+
+MODELS = {"coder": "qwen2.5-coder:7b", "4b": "qwen3.5:4b"}
+
+
+def profile():
+    key = os.getenv("KIYRA_CORE", "").strip().lower()
+    if key and key not in MODELS:
+        raise ValueError("KIYRA_CORE must be coder, 4b or unset")
+    return key
+
+
+def active(provider):
+    return bool(profile() and getattr(provider, "provider_label", "") == "ollama"
+                and getattr(provider, "model_name", "") == MODELS[profile()])
+
+
+SOURCES = [
+    "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then",
+    "https://expressjs.com/en/guide/error-handling.html",
+    "https://sequelize.org/docs/v6/core-concepts/assocs/",
+    "https://react.dev/reference/react/useEffect",
+    "https://nodejs.org/api/stream.html",
+    "https://www.postgresql.org/docs/current/functions-aggregate.html",
+    "https://scikit-learn.org/stable/modules/generated/sklearn.metrics.precision_recall_fscore_support.html",
+    "https://docs.python.org/3/library/collections.html",
+    "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Keyed_collections",
+    "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises",
+    "https://nodejs.org/api/events.html",
+    "https://sequelize.org/docs/v6/other-topics/transactions/",
+    "https://react.dev/reference/react/useCallback",
+    "https://scikit-learn.org/stable/modules/classification_threshold.html",
+    "https://www.postgresql.org/docs/current/tutorial-window.html",
+    "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array"
+]
+# Match narrow domain signals. Keep the bank independent of evaluation inputs.
+FACTS = (
+    (r"\.then\s*\(|\bpromises? (?:chain|handler)|\bthen (?:handler|callback)|\.catch\(",
+     "Each then creates a new promise. Handlers run asynchronously. A returned value fulfills it, a returned promise is adopted, and a throw rejects it. Nonfunctions pass the corresponding outcome through."),
+    (r"headersSent|error.handling middleware|express.*(?:error|reject)|reject.*express",
+     "Register (err, req, res, next) after routes. If headers were sent, return next(err). Express 5 forwards rejections from returned promises."),
+    (r"\b(?:sequelize|hasone|hasmany|belongsto|belongstomany)\b.*(?:foreign key|association|hasone|hasmany|belongsto)|\b(?:hasone|belongsto)\b",
+     "Sequelize v6 hasOne and hasMany place the foreign key on the target. belongsTo places it on the source. For one-to-one enforce uniqueness. belongsToMany uses a junction table."),
+    (r"\buseeffect\b|\breact\b.*\b(?:effect|cleanup|subscription)\b",
+     "Effect setup may return a cleanup function, never a promise. Put async work inside setup. Undo subscriptions before setup with changed dependencies and on unmount. Development Strict Mode can rehearse setup and cleanup."),
+    (r"\bbackpressure\b|\b(?:node|writable|stream)\b.*(?:drain|write\(|writing|highwatermark)",
+     "For a healthy writable, false from write means the chunk was accepted but producers should pause until drain. Do not resend that chunk."),
+    (r"\bsql\b.*(?:aggregate|count|average|group|sum|minimum|maximum)|\b(?:count|sum|avg|min|max)\s*\([^)]*\).*\bfrom\b",
+     "A global aggregate over empty input returns a row. COUNT(*) counts rows, COUNT(column) skips nulls. SUM, AVG, MIN and MAX return NULL for no non-null inputs."),
+    (r"\b(?:false positives?|false negatives?|classifier|precision and recall|recall score|recall metric)\b",
+     "Precision = TP/(TP+FP). Recall = TP/(TP+FN). A zero denominator makes that metric undefined. Identify any reporting convention."),
+    (r"\bpython\b.*\b(?:deque|queue|bfs|breadth.first)\b",
+     "Python collections.deque supports approximately constant-time append and popleft. For BFS mark nodes visited when enqueuing."),
+    (r"\b(?:js|javascript)\b.*\b(?:map|set)\b|\bmap\b.*\bkeys?\b",
+     "JavaScript Map keys and Set values use SameValueZero. Types are retained, NaN matches NaN, and distinct objects are different keys even if their contents match."),
+    (r"\bpromise\.(?:allsettled|all|any|race)\b",
+     "Promise.all rejects on first rejection. allSettled returns status and value or reason for each input in input order. any seeks first fulfillment and rejects with AggregateError if all reject. race follows the first settlement."),
+    (r"\beventemitter\b|\bnode\b.*\bemit\b",
+     "Node EventEmitter invokes listeners synchronously in registration order. Emitting error without an error listener throws. An uncaught error can end the process."),
+    (r"\bsequelize\b.*\btransactions?\b|\bmanaged transaction\b",
+     "Managed Sequelize transactions commit on successful callback completion. Let failures escape so the transaction rolls back and the outer promise rejects. Pass the transaction to participating queries."),
+    (r"\busecallback\b|\busememo\b",
+     "useCallback caches the function reference. useMemo caches its calculation result. Both are performance aids. Keep render calculations pure and do not rely on permanent cache retention."),
+    (r"\bthreshold\b.*\b(?:precision|recall|classifier|validation|probability)\b|\b(?:precision|recall|classifier|validation|probability)\b.*\bthreshold\b",
+     "For fixed scores, raising the positive cutoff can only shrink the predicted positive set or leave it unchanged. Select the threshold with validation data and reserve independent test data for final evaluation."),
+    (r"\b(?:row_number|dense_rank|window function|partition by)\b",
+     "Window functions preserve individual rows. ROW_NUMBER assigns separate positions. RANK gives peers the same position with gaps and DENSE_RANK has no gaps. Break ties explicitly when a unique order is needed."),
+    (r"\b(?:js|javascript)\b.*\barrays?\b|\barray\.(?:sort|slice|splice|filter|map)\b",
+     "Array sort and splice mutate the input. Use a copy when preserving it. filter and map create new arrays but do not deep-copy the elements."),
+)
+
+
+def retrieve(question):
+    text = question[:2400]
+    matches = [(url, fact) for url, (pattern, fact) in zip(SOURCES, FACTS, strict=True)
+               if re.search(pattern, text, re.I | re.S)]
+    if not matches:
+        matches = technical_v6.retrieve(text)
+    return matches[:2]
+
+
+def implementation(question, code):
+    return code or bool(re.search(
+        r"\b(?:write|implement|generate|provide|show)\s+(?:(?:me|a|an|the|some|short|simple)\s+)*"
+        r"(?:sql|query|python|javascript|typescript|js|code|function|implementation|program)\b",
+        question, re.I))
+
+
+def prepare(system, question, compact, project, code):
+    if project:
+        return system + ("\nUse only supplied evidence for personal claims. State missing details "
+                         "plainly. Label hypothetical examples and never invent results."), []
+    if compact:
+        system = ("Answer directly in natural spoken language. Cover each requested part in order. "
+                  "Give the conclusion first, then the reason. Use a short separate example when useful. "
+                  "Avoid personal claims. State assumptions or ask for missing information.")
+    if implementation(question, code):
+        system += ("\nProvide one complete implementation in the requested language. Preserve identifiers, "
+                   "schema and constraints. Check edge cases and example outputs before answering. "
+                   "Include requested complexity. No alternative drafts.")
+    if technical_v6.schema(question):
+        system += "\nUse only the given tables and columns. Filter groups with HAVING when appropriate."
+    facts = retrieve(question)
+    if facts:
+        system += "\nUse only relevant reference facts:\n" + "\n".join(f for _, f in facts)
+    return system, [url for url, _ in facts]
+
+
+def warnings(question, answer, code):
+    code = implementation(question, code)
+    issues = []
+    if answer.count("```") % 2:
+        issues.append("Unclosed code block")
+    if code and not re.search(r"```|\b(?:function|def|return|select|class|const|let|with)\b|=>|[{};]", answer, re.I):
+        issues.append("Check missing implementation")
+    if code and re.search(r"\bcomplexit(?:y|ies)\b", question, re.I) and not re.search(r"\bO\s*\(|linear|constant|quadratic|logarithmic", answer, re.I):
+        issues.append("Check missing complexity")
+    if re.search(r"\b(?:correction|actually,? the opposite|wait,? let me|corrected answer)\b", answer, re.I):
+        issues.append("Check conflicting claims")
+    tables = technical_v6.schema(question)
+    if tables and technical_v6.sql_error(tables, answer):
+        issues.append("Check SQL table or column names")
+    return issues

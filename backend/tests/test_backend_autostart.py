@@ -72,7 +72,8 @@ def test_resolve_python_prefers_backend_venv(monkeypatch):
     l = LAUNCHER()
     if not (Path(l.backend_dir) / ".venv").is_dir():
         pytest.skip("backend/.venv not present on this machine")
-    assert l.resolve_python().endswith("python.exe")
+    relative = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    assert Path(l.resolve_python()) == Path(l.backend_dir) / ".venv" / relative
 
 
 def test_resolve_python_explicit_argument_wins(monkeypatch):
