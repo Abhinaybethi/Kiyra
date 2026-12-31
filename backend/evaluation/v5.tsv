@@ -1,0 +1,24 @@
+What does [5,-1,8,2].filter(n => n >= 2).map(n => n * 3) return?	filter gives 5 8 2|result 15 24 6
+Evaluate [2,2,4].map(v => v + 1).filter(v => v !== 3).	add one to get 3 3 5|only 5 survives
+What is logged by Promise.resolve(12).then(n => { n - 4 }).then(console.log)?	undefined|missing return
+Promise.resolve(7).then(v => v * 6).then(console.log)	42|implicit callback return
+SQL values: [7, 7, NULL, 1]. Compute SUM(x), COUNT(*) and COUNT(DISTINCT x).	15|4|2
+SQL values: [NULL, NULL]. Compare COUNT(a) and MAX(a).	zero|NULL
+SQL costs are 3, NULL and 11. What do AVG(cost) and MIN(cost) return?	7|3
+SQL rows: [-5, -5, 8]. Find SUM(DISTINCT amount) and COUNT(amount).	3|3
+What does [1,2,3].reduce((a,b)=>a+b,10) return and why?	16|starts at ten
+Why does Promise.resolve(2).then(console.log(5)) log 5 immediately and what value passes through?	console call evaluated immediately|nonfunction ignored|2
+What does JavaScript [1, 2, 3].pop() return and what remains in the array?	3|1 and 2 remain
+Write JS to rotate an integer array one place to the right without mutating it. Handle empty input.	last moved to front|empty handled|input preserved
+How do SQL UNION and UNION ALL differ when both queries return the same row?	UNION deduplicates|UNION ALL preserves copies
+Explain why WHERE amount > 100 and HAVING SUM(amount) > 100 give different groups.	row filter before grouping|aggregate filter after grouping
+Write SQL to return the latest order date per customer from orders(customer_id, placed_at).	group by customer_id|max placed_at
+A React effect subscribes to a room ID. What must happen when the ID changes?	cleanup old subscription|subscribe new ID|dependency includes ID
+When should React useMemo be avoided for a cheap string concatenation?	overhead|direct render calculation
+What is the effect of next('route') within an Express app.get callback that has more handlers?	skip remaining route handlers|continue matching later routes
+An Express API accepts JSON but a client sends URL encoded form data. How should the server parse that format?	express.urlencoded|register before handler
+In Node.js why can reading a large file with readFile use more memory than streaming it?	whole file buffered|stream bounded chunks
+Why fit a text vectorizer inside each cross-validation training fold?	vocabulary or weights could leak|transform held-out fold with training fit
+A model predicts zero positives. Is precision defined by its usual ratio and how should reporting handle it?	zero denominator|explicit convention
+Evaluate 57 * (13 - 6) / 3.	133
+Compute precision and recall with 30 true positives, 10 false positives and 20 false negatives.	75 percent|60 percent

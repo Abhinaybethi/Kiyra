@@ -16,7 +16,7 @@ def eligible(provider, question, analysis, resolution, qtype, mode):
 
 
 def request(question, requires_code):
-    if os.getenv("KIYRA_V4") == "1":
+    if os.getenv("KIYRA_V4") == "1" or os.getenv("KIYRA_V5") == "1":
         return ("Answer this interview question accurately and completely. Be concise.",
                 question, True, 0.2, 512)
     if os.getenv("KIYRA_V3") == "1":
@@ -38,7 +38,14 @@ def request(question, requires_code):
 
 def exact(question):
     """Only complete, unambiguous numeric tasks qualify for a direct answer."""
-    if os.getenv("KIYRA_V4") != "1" or len(question) > 240:
+    if os.getenv("KIYRA_V5") == "1":
+        from realtime.verified import solve
+        verified = solve(question)
+        if verified is not None:
+            return verified
+    elif os.getenv("KIYRA_V4") != "1":
+        return None
+    if len(question) > 240:
         return None
     from realtime.grounding import arithmetic
     result = arithmetic(question)
