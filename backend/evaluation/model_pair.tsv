@@ -1,0 +1,24 @@
+In JS, what does ['10','10','10'].map(parseInt) produce and how can all three be parsed in base 10?	10 NaN 2|callback index becomes radix|wrap with explicit radix 10
+What is printed by let a = [1,2,3]; let b = a.splice(1,1); console.log(a,b)? How does slice differ?	a contains 1 and 3|b contains 2|slice does not mutate
+Why can Array(3).fill({n:0}) make three counters change together? Show an independent initialization.	same object reference|factory per element
+A JS async function returns 7. What does its caller receive and how can the caller obtain 7?	fulfilled Promise|await or then
+In Node, why can Buffer.subarray reflect later mutations? Show how to copy those bytes instead.	shared backing memory|Buffer.from(view) or equivalent copy
+A Node server performs the same expensive initialization twice on concurrent cold requests. How could a cached Promise help and how would you handle rejection?	cache in-flight promise before awaiting|share work|clear rejected entry to permit retry
+An Express router mounted at /teams/:teamId serves /members/:id. How can the child handler see both route values?	mergeParams true on child|read both named fields in req.params
+A route receives valid JSON but rejects an unsupported media type. Contrast HTTP 415 with 400 for malformed JSON.	415 unsupported content type|400 invalid syntax for supported type
+A HEAD request and a GET target the same resource. What differs about the response body and what can Content-Length indicate for HEAD?	no HEAD body|length of corresponding GET representation if supplied
+An SQL table has four rows with values 2,2,NULL,5. What do SUM(v) and COUNT(DISTINCT v) return?	sum 9|distinct count 2|explain null and duplicates
+A NOT IN subquery returns 2 and NULL. Does 3 pass the filter? Explain and repair.	no|unknown from NULL|filter inner NULL or use NOT EXISTS
+A database column has a default value. Compare omitting it during INSERT with sending explicit NULL for a nullable column using ordinary SQL defaults.	omission uses default|explicit NULL remains NULL
+Why can Sequelize findAndCountAll report more parents than displayed when including many children? What count is needed?	join multiplies rows|count distinct parent primary keys
+A React button calls setOpen(!open) after a delayed callback. How can a newer click be overwritten and how do you toggle the latest value?	stale captured state|functional inversion of previous value
+Why does calling a React state setter during every render cause a loop? Where should click-driven changes be made?	update schedules another render|event handler passed as callback
+A React component uses useRef to hold a timer ID. Why is it useful and how should an outstanding timer be cleaned up?	value survives renders|mutation does not trigger render|clear timer on cleanup
+A cache key for a translated product uses only product ID. Explain a possible incorrect hit and design the replacement key.	wrong locale reused|include product and locale
+Two workers take the same scheduled job after a lease expires. Why might a stale worker still write and how can a fencing token help?	old worker may resume|monotonic token|storage rejects stale tokens
+A model predicts 30 positives including 6 false positives. There are 8 false negatives. Calculate precision and recall.	24 true positives|80 percent precision|75 percent recall
+Why should the test set remain untouched during hyperparameter search? What data should select the configuration?	selection bias|validation set or cross-validation|final test after selection
+Write JavaScript to return a new array of all even integers doubled, including zero and negatives. Show output for [-2,0,3,4].	valid JS preserving input|filter evens then double or equivalent|output -4 0 8
+Write a JavaScript function returning the length of the longest consecutive run of identical numbers. Return 0 for empty input.	handle empty|reset run on change|track maximum including last run
+Write SQL to find employee IDs whose salary exceeds their own department average using employees(id,dept_id,salary). Assume non-null values.	valid supplied schema|department-specific average|strictly greater
+Write SQL to count rows by status from tasks(id,status), including a group for NULL status. Explain the count expression.	group by status|count all rows|explain null status retained
