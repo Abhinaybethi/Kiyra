@@ -630,12 +630,17 @@ async def ensure_provider_ready(provider: AIProvider) -> None:
 def get_provider(override_model: str = None, db: Optional[Session] = None) -> AIProvider:
     """Factory: returns the configured provider with the configured model.
 
-    Resolution order:
+    An explicit KIYRA_CORE profile pins default requests to local Ollama.
+    Otherwise the resolution order is:
       1. Active `ModelConfiguration` row in the DB (when `db` is provided).
       2. Environment settings (`AI_PROVIDER`/`MODEL_PROVIDER`, `BONSAI_*`).
 
     The default provider is `bonsai`. No OpenAI API key is ever required.
     """
+    from realtime.core import MODELS, profile
+    key = profile()
+    if key and override_model is None:
+        return OllamaProvider(base_url="http://127.0.0.1:11434", model=MODELS[key])
     provider_type = settings.model_provider.lower()
     model_name = override_model or settings.model_name
     base_url: Optional[str] = None

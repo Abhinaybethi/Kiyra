@@ -110,8 +110,12 @@ async def speak(ws, question, keyword):
 
 
 async def run(args):
-    launcher = ModelServerLauncher()
-    ok, detail = launcher.probe_generation()
+    import core_probe
+    if core_probe.selected():
+        core_probe.verify_backend("http://127.0.0.1:8000")
+        ok, detail = core_probe.probe()
+    else:
+        ok, detail = ModelServerLauncher().probe_generation()
     print(detail)
     if not ok:
         raise RuntimeError("Start the model with run_overlay.py first")

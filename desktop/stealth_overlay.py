@@ -2202,6 +2202,13 @@ class StealthOverlayApp:
                     if self._is_stale_request(rid):
                         print(f"[UI] Answer completion skipped (stale request {rid})")
                     else:
+                        path = payload.get("answer_path") or {}
+                        if path:
+                            print("[ANSWER_PATH] profile=%s route=%s configured=%s/%s missing_literals=%s"
+                                  % (path.get("profile"), path.get("route"), path.get("provider"),
+                                     path.get("model"), path.get("missing_literals", "n/a")))
+                        else:
+                            print("[ANSWER_PATH] Backend did not report routing. Check backend version.")
                         self._ui_update_answer(payload)
                 elif ev_type == "answer.cancelled":
                     self._ui_cancel_answer(payload)
@@ -3869,7 +3876,14 @@ def main(argv=None):
     #    start fails fast with a 503 when it is down, which used to surface as
     #    "listening never starts". Best-effort: a missing model must not stop
     #    the overlay from opening (someone may run a different provider).
-    if not opts["model_autostart"]:
+    import core_probe
+    if core_probe.selected():
+        model_launcher = None
+        model_ready, model_message = core_probe.probe()
+        print(f"[Model] {model_message}")
+        if not model_ready:
+            return 1
+    elif not opts["model_autostart"]:
         model_launcher = ModelServerLauncher()
         model_ready = model_launcher.is_running()
         print(f"[Model] autostart disabled; "
@@ -3902,6 +3916,13 @@ def main(argv=None):
               f"-m uvicorn main:app --port {launcher.port if launcher else 8000}\n"
               f"          Log: {launcher.log_path if launcher else ''}")
         return 1
+
+    if ready:
+        try:
+            core_probe.verify_backend(api_url)
+        except RuntimeError as exc:
+            print(f"[Backend] {exc}")
+            return 1
 
     # 2. Pre-flight setup: sign in → job description → instructions. Always
     #    runs — every launch needs a fresh email OTP unless the backend has

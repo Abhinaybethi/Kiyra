@@ -281,6 +281,7 @@ async def health():
         "status": "ok",
         "version": "1.0.0",
         "gpu": gpu,
+        "kiyra_core": os.getenv("KIYRA_CORE", "").strip().lower(),
     }
 
 

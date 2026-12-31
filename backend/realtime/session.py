@@ -80,7 +80,7 @@ from realtime.backend_basics import backend_answer, coverage_warnings, spoken_gu
 from realtime.speaking import coach
 from realtime import ml_interview
 from realtime.ml_speech import short_example, spoken_ml
-from realtime import qwen_candidate, technical_v6
+from realtime import qwen_candidate, technical_v6, answer_path, core
 from realtime.interview_turn import check_usage, focus, route_experience, task_prompt, technical_request
 from realtime import expense_context
 from realtime.portfolio import evidence as portfolio_evidence, selected
@@ -1774,8 +1774,8 @@ class LiveSession:
         else:
             perf.request_id = request_id
         original_question = question
-        question = normalize_terms(question)
-        question = focus(question) if not note and source != "screenshot" else question
+        normalized_question = answer_path.preserve(question, normalize_terms(question))
+        question = answer_path.preserve(original_question, focus(normalized_question)) if not note and source != "screenshot" else normalized_question
         ml_plan = None if note or source == "screenshot" else ml_interview.classify(question)
         try:
             resolution = (Resolution.identity(question) if ml_plan and question != original_question
@@ -1926,7 +1926,14 @@ class LiveSession:
                 system, user_prompt, natural, per_type_temp, per_type_max = qwen_candidate.request(
                     question, analysis.requires_code)
 
-            system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
+            use_core = core.active(self.provider)
+            sources = []
+            if use_core:
+                system, sources = core.prepare(
+                    system, question, compact, bool(project_evidence or analysis.project_related or topics),
+                    analysis.requires_code)
+            else:
+                system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
             perf.mark("prompt_construction")
             perf.span("prompt_ms", prompt_start)
 
@@ -1956,6 +1963,14 @@ class LiveSession:
             local_answer = exact or ""
             if exact is None and not (topics or compact or note or source == "screenshot"):
                 local_answer = basic or direct(question) or sql_definition(question) or reference(question)
+            runtime = answer_path.describe(
+                self.provider, original_question, normalized_question, question,
+                resolution.resolved_question, user_prompt, direct=bool(local_answer),
+                compact=compact, exact=exact is not None)
+            if use_core:
+                runtime.update(profile=core.profile(), sources=[] if local_answer else sources)
+            if local_answer:
+                metrics["finish_reason"] = "stop"
             stream = await self._answer_stream(
                 local_answer,
                 [
@@ -2088,6 +2103,8 @@ class LiveSession:
                 raise AIProviderError("No answer generated. Check model availability and retry.")
             issues = (coverage_warnings(question, answer) + project_warnings
                           + answer_issues(answer, question, qtype))
+            if use_core and not local_answer:
+                issues.extend(core.warnings(question, answer, analysis.requires_code))
             issues.extend(evidence_warnings(analysis, context, project_evidence) + technical_v6.warnings(answer))
             if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                 issues.append("Output limit reached")
@@ -2124,6 +2141,7 @@ class LiveSession:
                 "answer": answer,
                 "quality_warnings": issues,
                 "generation_metrics": metrics,
+                "answer_path": runtime,
                 "key_points": [],
                 "star": None,
                 "follow_up_questions": [],
@@ -2302,8 +2320,8 @@ class LiveSession:
         spec_perf = PerformanceTracker(request_id=request_id)
         self._spec_perf = spec_perf
         original_question = question
-        question = normalize_terms(question)
-        question = focus(question)
+        normalized_question = answer_path.preserve(question, normalize_terms(question))
+        question = answer_path.preserve(original_question, focus(normalized_question))
         ml_plan = ml_interview.classify(question)
         try:
             resolution = (Resolution.identity(question) if ml_plan and question != original_question
@@ -2429,7 +2447,14 @@ class LiveSession:
                 system, user_prompt, natural, per_type_temp, per_type_max = qwen_candidate.request(
                     question, analysis.requires_code)
 
-            system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
+            use_core = core.active(self.provider)
+            sources = []
+            if use_core:
+                system, sources = core.prepare(
+                    system, question, compact, bool(project_evidence or analysis.project_related or topics),
+                    analysis.requires_code)
+            else:
+                system = technical_v6.augment(system, question, bool(project_evidence or analysis.project_related))
             spec_perf.mark("prompt_construction")
             spec_perf.span("prompt_ms", prompt_start)
 
@@ -2445,8 +2470,17 @@ class LiveSession:
             if topics and basic:
                 topics = ()
                 rag_note = "backend_basics"
+            local_answer = "" if topics or compact else basic or direct(question) or sql_definition(question) or reference(question)
+            runtime = answer_path.describe(
+                self.provider, original_question, normalized_question, question,
+                resolution.resolved_question, user_prompt, direct=bool(local_answer),
+                compact=compact, speculative=True)
+            if use_core:
+                runtime.update(profile=core.profile(), sources=[] if local_answer else sources)
+            if local_answer:
+                metrics["finish_reason"] = "stop"
             stream = await self._answer_stream(
-                "" if topics or compact else basic or direct(question) or sql_definition(question) or reference(question),
+                local_answer,
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
@@ -2533,6 +2567,8 @@ class LiveSession:
                     raise AIProviderError("No answer generated. Check model availability and retry.")
                 issues = (coverage_warnings(question, answer) + project_warnings
                           + answer_issues(answer, question, qtype))
+                if use_core and not local_answer:
+                    issues.extend(core.warnings(question, answer, analysis.requires_code))
                 issues.extend(evidence_warnings(analysis, context, project_evidence) + technical_v6.warnings(answer))
                 if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                     issues.append("Output limit reached")
@@ -2549,6 +2585,7 @@ class LiveSession:
                     "answer": answer,
                     "quality_warnings": issues,
                     "generation_metrics": metrics,
+                    "answer_path": runtime,
                     "key_points": [],
                     "star": None,
                     "follow_up_questions": [],

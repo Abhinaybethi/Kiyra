@@ -2,12 +2,13 @@
 import os
 import re
 from realtime.interview_turn import personal
+from realtime import core
 
 
 def eligible(provider, question, analysis, resolution, qtype, mode):
     return (
         getattr(provider, "provider_label", "") == "ollama"
-        and getattr(provider, "model_name", "").lower() == "qwen3.5:4b"
+        and (core.active(provider) or getattr(provider, "model_name", "").lower() == "qwen3.5:4b")
         and mode == "auto" and not resolution.followup
         and not analysis.project_related and not personal(question)
         and qtype in {"conceptual", "coding", "debugging", "sql"}
@@ -38,7 +39,7 @@ def request(question, requires_code):
 
 def exact(question):
     """Only complete, unambiguous numeric tasks qualify for a direct answer."""
-    if (os.getenv("KIYRA_V5") == "1" or os.getenv("KIYRA_V6") == "1"):
+    if (core.profile() or os.getenv("KIYRA_V5") == "1" or os.getenv("KIYRA_V6") == "1"):
         from realtime.verified import solve
         verified = solve(question)
         if verified is not None:

@@ -19,6 +19,12 @@ OPTIONS = dict(temperature=0.2, seed=42, num_ctx=4096, num_predict=512)
 
 
 def bank():
+    if MODELS[1] == "qwen2.5-coder:7b":
+        lines = (b.ROOT/"evaluation/v6.tsv").read_text(encoding="utf8").splitlines()
+        if len(lines) != 100:
+            raise ValueError("Expected the V6 regression bank")
+        return [(q, rubric.split("|")) for q, rubric in
+                (line.split("\t") for line in lines[:90])]
     rows = []
     seen = {q.casefold() for q, _ in previous() + b.cases()}
     for line in (b.ROOT/"evaluation/model_pair.tsv").read_text(encoding="utf8").splitlines():
@@ -39,8 +45,10 @@ def post(endpoint, payload):
 
 
 def generate(model, question):
-    payload = dict(model=model, options=OPTIONS, stream=True, think=False,
+    payload = dict(model=model, options=OPTIONS, stream=True,
                    messages=[dict(role="system", content=SYSTEM), dict(role="user", content=question)])
+    if model.startswith("qwen3"):
+        payload["think"] = False
     started = perf_counter()
     first, pieces = None, []
     with post("chat", payload) as response:
@@ -140,15 +148,19 @@ def score(folder, review):
               "median first / total seconds",
               *(round(statistics.median(r[k] for r in timings),2) for k in ("first","total")))
     a,c = MODELS
-    print("4B only",sorted(passed[a]-passed[c]),"9B only",sorted(passed[c]-passed[a]))
+    print(a, "only",sorted(passed[a]-passed[c]),c,"only",sorted(passed[c]-passed[a]))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=["run","score"])
-    parser.add_argument("--out",type=Path,default=Path.home()/"KiyraModelPair")
+    parser.add_argument("--out",type=Path)
+    parser.add_argument("--coder",action="store_true",help="Compare 4B with Coder 7B on 90 technical prompts")
     parser.add_argument("--review",type=Path)
     args = parser.parse_args()
+    if args.coder:
+        MODELS = (MODELS[0], "qwen2.5-coder:7b")
+    args.out = args.out or Path.home()/("KiyraCoderPair" if args.coder else "KiyraModelPair")
     try:
         if args.action=="run":
             run(args.out)
