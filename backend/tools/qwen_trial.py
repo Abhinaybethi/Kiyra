@@ -19,6 +19,17 @@ MODEL = "qwen3.5:4b"
 
 
 def bank(replay=False):
+    if os.getenv("KIYRA_V4") == "1" and not replay:
+        folder = b.ROOT / "evaluation"
+        previous = {line.split("\t")[0].casefold()
+                    for name in ("fresh", "model_pair", "v3", "holdout")
+                    for line in (folder / (name + ".tsv")).read_text(encoding="utf8").splitlines()}
+        rows = [line.split("\t") for line in
+                (folder / "v4.tsv").read_text(encoding="utf8").splitlines()]
+        names = {q.casefold() for q, _ in rows}
+        if len(rows) != 24 or len(names) != 24 or names & previous:
+            raise ValueError("Invalid V4 questions")
+        return [(q, rubric.split("|")) for q, rubric in rows]
     if os.getenv("KIYRA_V3") == "1" and not replay:
         old = {q.casefold() for q, _ in b.cases()}
         old.update(line.split("\t")[0].casefold() for line in (b.ROOT/"evaluation/model_pair.tsv").read_text(encoding="utf8").splitlines())
@@ -72,11 +83,16 @@ def score(folder, review, replay=False):
             raise ValueError(f"Unreviewed {code}")
         if all(flags) and not b.blocked(results[f"{n}:{arm}"]):
             passed[arm].add(n)
+    if os.getenv("KIYRA_V4") == "1":
+        from realtime.qwen_candidate import exact
+        numeric = {n for n,(q,_) in enumerate(rows,1) if exact(q) is not None}
+        for name, ids in (("calculation", numeric), ("other", set(range(1,len(rows)+1))-numeric)):
+            print(name, len(ids), "questions", {arm:len(ok & ids) for arm,ok in passed.items()})
     for arm in passed:
         times = [results[f"{n}:{arm}"]["first"] for n in range(1,len(rows)+1)]
         print(arm, len(passed[arm]), "/", len(rows), "correct, first chunk within 1.5s",
               sum(t is not None and t <= 1.5 for t in times))
-        if os.getenv("KIYRA_V3") == "1":
+        if os.getenv("KIYRA_V3") == "1" or os.getenv("KIYRA_V4") == "1":
             print("Median total seconds", round(statistics.median(
                 results[f"{n}:{arm}"]["total"] for n in range(1,len(rows)+1)), 2))
     print("Gains", sorted(passed["kiyra"]-passed["plain"]),
@@ -103,6 +119,8 @@ async def run(folder, replay=False):
                 commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=b.ROOT,text=True).strip())
     if os.getenv("KIYRA_V3") == "1":
         meta["version"] = 3
+    if os.getenv("KIYRA_V4") == "1":
+        meta["version"] = 4
     manifest = folder/"manifest.json"
     if manifest.exists() and b.read(manifest) != meta:
         raise ValueError("Changed trial. Use a new --out folder.")
@@ -143,7 +161,14 @@ if __name__ == "__main__":
     parser.add_argument("--replay", action="store_true", help="Use the historical 100 prompts for regression only")
     parser.add_argument("--review",type=Path)
     parser.add_argument("--v3", action="store_true")
+    parser.add_argument("--v4", action="store_true")
     args = parser.parse_args()
+    if args.v4 and (args.v3 or args.replay):
+        parser.error("Use --v4 alone")
+    os.environ["KIYRA_V4"] = "1" if args.v4 else "0"
+    if args.v4:
+        os.environ["ANSWER_MODE"] = "auto"
+        args.out = args.out or Path.home()/"KiyraQwenV4"
     os.environ["KIYRA_V3"] = "1" if args.v3 else "0"
     if args.v3:
         os.environ["ANSWER_MODE"] = "auto"

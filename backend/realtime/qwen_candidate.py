@@ -16,6 +16,9 @@ def eligible(provider, question, analysis, resolution, qtype, mode):
 
 
 def request(question, requires_code):
+    if os.getenv("KIYRA_V4") == "1":
+        return ("Answer this interview question accurately and completely. Be concise.",
+                question, True, 0.2, 512)
     if os.getenv("KIYRA_V3") == "1":
         from realtime.grounding import guidance
         code = requires_code or bool(re.search(r"\b(write|implement|generate)\b", question, re.I))
@@ -31,3 +34,42 @@ def request(question, requires_code):
             "language, schema and constraints. Check edge cases and explain requested costs."
         )
     return system, question, True, 0.2, 512
+
+
+def exact(question):
+    """Only complete, unambiguous numeric tasks qualify for a direct answer."""
+    if os.getenv("KIYRA_V4") != "1" or len(question) > 240:
+        return None
+    from realtime.grounding import arithmetic
+    result = arithmetic(question)
+    if result is not None:
+        return result
+
+    # Require exactly three distinct labelled, non-negative counts.
+    text = question.casefold().strip().rstrip("?.")
+    request = r"(?:compute|calculate|find) (?:the )?precision and recall"
+    match = re.fullmatch(rf"(?:for |given )?(.+?),? {request}", text)
+    if not match:
+        match = re.fullmatch(rf"{request} (?:for|given|with) (.+)", text)
+    if not match:
+        return None
+    counts = {}
+    for part in re.split(r",\s*(?:and )?| and ", match[1]):
+        pair = re.fullmatch(r"(\d{1,9}) (true positives?|false positives?|false negatives?)", part)
+        if not pair:
+            return None
+        key = pair[2].rstrip("s")
+        if key in counts:
+            return None
+        counts[key] = int(pair[1])
+    if len(counts) != 3:
+        return None
+    tp = counts["true positive"]
+
+    def ratio(other):
+        total = tp + counts[other]
+        if not total:
+            return "undefined (zero denominator)"
+        return f"{tp}/{total} ({tp / total:.2%})"
+
+    return f"Precision = {ratio('false positive')}\nRecall = {ratio('false negative')}"

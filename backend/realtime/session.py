@@ -1253,6 +1253,9 @@ class LiveSession:
             # Never gamble a generation (or an early release) on a transcript
             # that visibly cut off mid-phrase — we would answer a truncated
             # question ("...a pro" instead of "...a process and a thread?").
+            # Never speculate a number from an unfinished expression.
+            if qwen_candidate.exact(result.text) is not None:
+                return
             if not partial_spec_eligible(result.text):
                 if det["confidence"] >= settings.realtime_prefetch_confidence:
                     self._maybe_prefetch(result.text)
@@ -1393,7 +1396,8 @@ class LiveSession:
         spec_active = self._spec_task and not self._spec_task.done()
         if self._spec_question and (spec_active or self._spec_released):
             sim = partial_validation_score(self._spec_question, merged)
-            if sim >= settings.realtime_spec_validation_threshold:
+            if (qwen_candidate.exact(merged) is None
+                    and sim >= settings.realtime_spec_validation_threshold):
                 if not self._spec_released:
                     self._spec_released = True
                     self._spec_validated = True
@@ -1940,8 +1944,19 @@ class LiveSession:
             if topics and basic:
                 topics = ()
                 rag_note = "backend_basics"
+            exact = (qwen_candidate.exact(original_question)
+                     if not note and source != "screenshot" else None)
+            if exact is not None:
+                basic = exact
+                topics = ()
+                natural = True
+                metrics["finish_reason"] = "stop"
+                metrics["route"] = "calculation"
+            local_answer = exact or ""
+            if exact is None and not (topics or compact or note or source == "screenshot"):
+                local_answer = basic or direct(question) or sql_definition(question) or reference(question)
             stream = await self._answer_stream(
-                "" if topics or compact else (basic or direct(question) or sql_definition(question) or reference(question)) if not note and source != "screenshot" else "",
+                local_answer,
                 [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},

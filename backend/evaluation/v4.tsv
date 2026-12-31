@@ -1,0 +1,24 @@
+JavaScript runs [3, 6, 9].filter(n => n < 8).map(n => n - 1). Give the result and intermediate array.	3 and 6 intermediate|2 and 5 final
+Why does const a = [1] allow a.push(2) but reject a = [] in JavaScript?	binding fixed|array mutable
+What does Object.keys({x: 1, y: undefined}).length return in JS and why?	2|undefined still own enumerable property
+Write a JS function to find the first repeated string encountered, or null. Show one example.	tracks seen|returns first repeat in scan order|null fallback|example
+Why can a CPU-heavy synchronous loop delay a Node timer even after its delay expires? How can you isolate the work?	event loop blocked|timer delay minimum|worker thread or separate process
+An Express handler calls res.json(data) and then runs another statement. Does that statement execute? How do you exit immediately?	sending does not return|explicit return
+An Express endpoint reads JSON as undefined. What two setup details should you check first?	express.json before route|matching content type
+Contrast HTTP 200 and 204 for a successful DELETE where a summary may be returned.	200 can include summary|204 no body
+When would a REST API return 409 for a duplicate username instead of creating a second account?	existing state conflict|uniqueness enforced
+What is logged by Promise.resolve(4).then(x => { x + 2 }).then(console.log) and how do you get 6?	undefined|missing return|return expression
+A JS async function throws before its first await. How does a caller observe the failure?	rejected promise|await with catch or promise catch
+What is the return value of a JS function with try { return 8 } finally { console.log(2) } and what is printed?	returns 8|prints 2 before return completes
+SQL prices are 5, NULL, 5 and 10. Contrast COUNT(price) with COUNT(DISTINCT price).	3|2|ignore null
+Why can ordering by created_at alone yield unstable pagination when timestamps tie? Show a deterministic ordering.	tie order unspecified|unique tie breaker
+SQL customers have zero or more orders. Write a query returning each customer id and order count including zero, using customers(id) and orders(id, customer_id).	left join|count nonnullable order key|group by customer id
+Write SQL to find categories with total sales above 700 from sales(category, amount).	group category|sum amount|having strict greater
+React state starts at 2. A click queues setN(10) then setN(v => v * 3). What value follows and why?	30|replacement before updater
+Why can mutating a React state array and passing it back to the setter leave the UI stale? Show a fix.	same reference|new array
+When does a useEffect cleanup run if its dependency changes and then the component unmounts?	before new setup|on unmount
+Why should repeated records from the same patient stay together when evaluating generalization to new patients?	leakage risk|group by patient
+Given 18 true positives, 6 false positives and 2 false negatives, calculate precision and recall.	75 percent|90 percent
+A binary classifier has 16 true positives and 4 false negatives. What is its recall and can you infer its precision?	80 percent|precision needs false positives
+Evaluate (192 - 27) / 5 + 16.	49
+What is (14 - 32) * 7 / 4?	negative 31.5 or negative 63 over 2
