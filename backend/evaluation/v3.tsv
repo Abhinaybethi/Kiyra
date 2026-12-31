@@ -1,0 +1,24 @@
+What is the JavaScript output of [1,2,3].map(x => x * 2).filter(x => x > 2)? Explain.	4 and 6 only|double before filtering
+Explain why JavaScript [1,2].forEach(x => x * 2) returns undefined. How do you collect the results?	callback results discarded|map|2 and 4
+What does JavaScript [0,1,2,3].slice(-2) return and what happens to the source?	2 and 3|source unchanged
+Write JS to remove duplicates preserving the first occurrence of each string. Include an example.	valid JS|preserves order|example
+In Node.js, what happens when an EventEmitter emits an event before its listener is attached? How can you avoid missing it?	no replay by default|attach first
+In Express, what happens when middleware neither responds nor calls next and no error occurs?	request stalls|respond or forward
+Two Express GET handlers match /books. The first sends a response without calling next. Does the second run and why?	no|dispatch needs next
+Explain HTTP 204 and 304 with a typical use for each.	204 success no content|304 conditional request reuse cached representation|neither has body
+How does HTTP 202 differ from 201 for a background export?	202 accepted unfinished|201 created resource
+Two promises fulfill in reverse order. What does await Promise.all([a,b]) return and what if b rejects first?	input order|rejects with b reason
+Why does await array.forEach(async callback) fail to wait for all writes? Give a sequential replacement.	forEach ignores returned promises|for of with await
+How can a finally block returning 5 affect a JavaScript try block returning 3?	5|finally overrides return
+SQL scores are 0, NULL and 12. What are AVG(score) and COUNT(*) and why?	6|3|null ignored by average
+Explain why WHERE deleted_at = NULL misses rows and write the correct SQL predicate.	unknown|IS NULL
+A SQL LEFT JOIN has a WHERE condition right_table.active = 1. What happens to unmatched rows and how can you keep them?	unmatched removed|move predicate into ON
+Write SQL to list duplicate non-null email addresses in users(email) with counts.	filter null|group email|having count greater than one
+React state starts at 5. A click calls setN(n+1) twice. What value follows and how can you increment twice?	6|two functional updates|7
+Why can a React list keyed by array index show the wrong input state after reordering? Give a fix.	identity follows position|stable item ID
+What is the difference between a controlled and uncontrolled text input in React?	state value and change handler|DOM owns uncontrolled value
+Why is scaling before a train and test split a leakage risk? Give the safe order.	test influences statistics|split first|fit train then transform both
+For 12 true positives, 4 false positives and 3 false negatives, compute precision and recall.	75 percent precision|80 percent recall
+How can 99 percent accuracy hide failure on a 1 percent positive class? Give a numerical example.	always predict negative|99 percent accuracy|zero recall
+Calculate (83 - 17) * 4 / 3.	88
+What is 45 / (3 + 2) - 14?	negative five

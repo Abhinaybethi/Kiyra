@@ -7,6 +7,8 @@ import io
 import json
 from pathlib import Path
 import random
+import os
+import statistics
 import subprocess
 import sys
 
@@ -17,6 +19,17 @@ MODEL = "qwen3.5:4b"
 
 
 def bank(replay=False):
+    if os.getenv("KIYRA_V3") == "1" and not replay:
+        old = {q.casefold() for q, _ in b.cases()}
+        old.update(line.split("\t")[0].casefold() for line in (b.ROOT/"evaluation/model_pair.tsv").read_text(encoding="utf8").splitlines())
+        old.update(line.split("\t")[0].casefold() for line in
+                   (b.ROOT/"evaluation/fresh.tsv").read_text(encoding="utf8").splitlines())
+        rows = [line.split("\t") for line in
+                (b.ROOT/"evaluation/v3.tsv").read_text(encoding="utf8").splitlines()]
+        names = {q.casefold() for q, _ in rows}
+        if len(names) != 24 or len(rows) != 24 or names & old:
+            raise ValueError("Invalid V3 questions")
+        return [(q, checks.split("|")) for q, checks in rows]
     if replay:
         return b.cases()
     rows = [line.split("\t") for line in (b.ROOT/"evaluation/fresh.tsv").read_text(
@@ -63,6 +76,9 @@ def score(folder, review, replay=False):
         times = [results[f"{n}:{arm}"]["first"] for n in range(1,len(rows)+1)]
         print(arm, len(passed[arm]), "/", len(rows), "correct, first chunk within 1.5s",
               sum(t is not None and t <= 1.5 for t in times))
+        if os.getenv("KIYRA_V3") == "1":
+            print("Median total seconds", round(statistics.median(
+                results[f"{n}:{arm}"]["total"] for n in range(1,len(rows)+1)), 2))
     print("Gains", sorted(passed["kiyra"]-passed["plain"]),
           "losses", sorted(passed["plain"]-passed["kiyra"]))
 
@@ -85,6 +101,8 @@ async def run(folder, replay=False):
     meta = dict(model=MODEL, digest=digest, ctx=settings.ollama_num_ctx,
                 bank=hashlib.sha256(json.dumps(rows).encode()).hexdigest(),
                 commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=b.ROOT,text=True).strip())
+    if os.getenv("KIYRA_V3") == "1":
+        meta["version"] = 3
     manifest = folder/"manifest.json"
     if manifest.exists() and b.read(manifest) != meta:
         raise ValueError("Changed trial. Use a new --out folder.")
@@ -124,7 +142,14 @@ if __name__ == "__main__":
     parser.add_argument("--out",type=Path)
     parser.add_argument("--replay", action="store_true", help="Use the historical 100 prompts for regression only")
     parser.add_argument("--review",type=Path)
+    parser.add_argument("--v3", action="store_true")
     args = parser.parse_args()
+    os.environ["KIYRA_V3"] = "1" if args.v3 else "0"
+    if args.v3:
+        os.environ["ANSWER_MODE"] = "auto"
+        if args.replay:
+            parser.error("Use a fresh packet for V3")
+        args.out = args.out or Path.home()/"KiyraQwenV3"
     if not args.out:
         args.out = Path.home()/("KiyraQwenReplay" if args.replay else "KiyraQwenV2")
     if args.action == "run":
