@@ -35,7 +35,7 @@ NOTES = (
      "Precision is TP/(TP+FP). With zero predicted positives this ratio is undefined. State any reporting convention explicitly. Recall has a different denominator, TP+FN."),
 )
 
-SCHEMA = re.compile(r"\b([A-Za-z_]\w{0,47})\s*\(\s*([A-Za-z_]\w{0,47}(?:\s*,\s*[A-Za-z_]\w{0,47}){1,19})\s*\)", re.ASCII)
+SCHEMA = re.compile(r"\b([A-Za-z_]\w{0,47})\s*\(\s*([A-Za-z_]\w{0,47}(?:\s*,\s*[A-Za-z_]\w{0,47}){0,19})\s*\)", re.ASCII)
 
 
 def schema(question):
@@ -43,7 +43,10 @@ def schema(question):
         return {}
     return {table.lower(): [c.strip().lower() for c in cols.split(",")]
             for table, cols in SCHEMA.findall(question[:2000])
-            if table.lower() not in {"coalesce", "concat", "round", "in", "values", "ifnull", "over", "as"}}
+            if ("," in cols or re.search(
+                rf"\b(?:for|from|using|table|and|join|with|schema)\s+{re.escape(table)}\s*\(|,\s*{re.escape(table)}\s*\(",
+                question[:2000], re.I))
+            and table.lower() not in {"count", "avg", "sum", "min", "max", "lower", "upper", "length", "coalesce", "concat", "round", "in", "values", "ifnull", "over", "as"}}
 
 
 def retrieve(question):

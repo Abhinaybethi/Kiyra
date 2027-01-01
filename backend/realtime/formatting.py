@@ -231,7 +231,7 @@ def live_answer(text: str, question: str, qtype: str, requires_code: bool) -> st
     return f"{first}\n{parts[0]}\n\n{rest}\n{parts[1]}"
 
 
-def answer_issues(answer: str, question: str, qtype: str) -> list[str]:
+def answer_issues(answer: str, question: str, qtype: str, *, require_costs=True) -> list[str]:
     """Cheap structural checks only. Never invent missing facts or rerun inference."""
     issues = []
     if qtype == "conceptual":
@@ -243,7 +243,7 @@ def answer_issues(answer: str, question: str, qtype: str) -> list[str]:
     if qtype == "coding":
         if not _FENCE.search(answer):
             issues.append("Missing code block")
-        for cost in ("time", "space"):
+        for cost in (("time", "space") if require_costs else ()):
             if not re.search(r"\b" + cost + r"\b", answer, re.I):
                 issues.append("Missing " + cost + " complexity")
     if answer.count("```") % 2 or answer.count("~~~") % 2:

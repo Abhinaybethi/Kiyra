@@ -1,0 +1,436 @@
+[
+  {
+    "question": "Write Python def solve(x) for an integer list. Sum the absolute values of negative integers only. Use only loops, indexing, comparisons, append and arithmetic. Return one fenced Python function.",
+    "fixture": {
+      "cases": [
+        [
+          [],
+          0
+        ],
+        [
+          [
+            1,
+            0
+          ],
+          0
+        ],
+        [
+          [
+            -4,
+            5,
+            -3
+          ],
+          7
+        ],
+        [
+          [
+            -2,
+            -2
+          ],
+          4
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write Python def solve(x) for an integer list. Return a list of numbers strictly greater than the first item in their original order. Empty input gives an empty list. Use only loops, indexing, comparisons, append and arithmetic. Return one fenced Python function.",
+    "fixture": {
+      "cases": [
+        [
+          [],
+          []
+        ],
+        [
+          [
+            2,
+            2,
+            3,
+            5,
+            3
+          ],
+          [
+            3,
+            5,
+            3
+          ]
+        ],
+        [
+          [
+            -5,
+            -4,
+            -6
+          ],
+          [
+            -4
+          ]
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write Python def solve(x) for an integer list. Return the number of adjacent pairs with equal values. Count overlapping pairs. Use only loops, indexing, comparisons, append and arithmetic. Return one fenced Python function.",
+    "fixture": {
+      "cases": [
+        [
+          [],
+          0
+        ],
+        [
+          [
+            2
+          ],
+          0
+        ],
+        [
+          [
+            3,
+            3,
+            3
+          ],
+          2
+        ],
+        [
+          [
+            1,
+            2,
+            2,
+            1,
+            1
+          ],
+          2
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write Python def solve(x) for an integer list. Return the running sums of a list of integers. Use only loops, indexing, comparisons, append and arithmetic. Return one fenced Python function.",
+    "fixture": {
+      "cases": [
+        [
+          [],
+          []
+        ],
+        [
+          [
+            2,
+            -3,
+            4
+          ],
+          [
+            2,
+            -1,
+            3
+          ]
+        ],
+        [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write Python def solve(x) for an integer list. Return the index of the first negative integer or -1 if absent. Use only loops, indexing, comparisons, append and arithmetic. Return one fenced Python function.",
+    "fixture": {
+      "cases": [
+        [
+          [],
+          -1
+        ],
+        [
+          [
+            0,
+            2
+          ],
+          -1
+        ],
+        [
+          [
+            -1
+          ],
+          0
+        ],
+        [
+          [
+            2,
+            0,
+            -4,
+            -2
+          ],
+          2
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write Python def solve(x) for an integer list. Return true if the list of integers is nondecreasing, including empty lists. Use only loops, indexing, comparisons, append and arithmetic. Return one fenced Python function.",
+    "fixture": {
+      "cases": [
+        [
+          [],
+          true
+        ],
+        [
+          [
+            1,
+            1,
+            2
+          ],
+          true
+        ],
+        [
+          [
+            3,
+            2
+          ],
+          false
+        ],
+        [
+          [
+            1,
+            5,
+            4
+          ],
+          false
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write SQLite SQL for parcels(id, lane, weight), return each lane and sum of weights, excluding lanes whose sum is less than 10. Give a single fenced SQL query.",
+    "fixture": {
+      "tables": {
+        "parcels": [
+          [
+            1,
+            "a",
+            5
+          ],
+          [
+            2,
+            "a",
+            5
+          ],
+          [
+            3,
+            "b",
+            9
+          ],
+          [
+            4,
+            "c",
+            12
+          ]
+        ]
+      },
+      "expected": [
+        [
+          "a",
+          10
+        ],
+        [
+          "c",
+          12
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write SQLite SQL for authors(id) and books(id, author_id), list author IDs with no books. Give a single fenced SQL query.",
+    "fixture": {
+      "tables": {
+        "authors": [
+          [
+            1
+          ],
+          [
+            2
+          ],
+          [
+            3
+          ]
+        ],
+        "books": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            null
+          ]
+        ]
+      },
+      "expected": [
+        [
+          2
+        ],
+        [
+          3
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write SQLite SQL for visits(user_id, day), return each user ID and number of distinct non-null days. Give a single fenced SQL query.",
+    "fixture": {
+      "tables": {
+        "visits": [
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            null
+          ]
+        ]
+      },
+      "expected": [
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          0
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write SQLite SQL for scores(team, points), return every team tied for the highest single score, once each. Give a single fenced SQL query.",
+    "fixture": {
+      "tables": {
+        "scores": [
+          [
+            "a",
+            4
+          ],
+          [
+            "b",
+            5
+          ],
+          [
+            "c",
+            5
+          ],
+          [
+            "b",
+            5
+          ]
+        ]
+      },
+      "expected": [
+        [
+          "b"
+        ],
+        [
+          "c"
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write SQLite SQL for bins(id) and items(bin_id, cost), return each bin ID and total cost, using zero for missing costs. Give a single fenced SQL query.",
+    "fixture": {
+      "tables": {
+        "bins": [
+          [
+            1
+          ],
+          [
+            2
+          ],
+          [
+            3
+          ]
+        ],
+        "items": [
+          [
+            1,
+            5
+          ],
+          [
+            1,
+            5
+          ],
+          [
+            2,
+            null
+          ]
+        ]
+      },
+      "expected": [
+        [
+          1,
+          10
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          3,
+          0
+        ]
+      ]
+    }
+  },
+  {
+    "question": "Write SQLite SQL for sales(region, amount), return regions where all amounts are strictly positive and none are NULL. Give a single fenced SQL query.",
+    "fixture": {
+      "tables": {
+        "sales": [
+          [
+            "a",
+            1
+          ],
+          [
+            "a",
+            null
+          ],
+          [
+            "b",
+            2
+          ],
+          [
+            "b",
+            2
+          ],
+          [
+            "c",
+            0
+          ],
+          [
+            "d",
+            -1
+          ]
+        ]
+      },
+      "expected": [
+        [
+          "b"
+        ]
+      ]
+    }
+  }
+]

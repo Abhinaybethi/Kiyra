@@ -1,7 +1,7 @@
 """Opt-in local profiles and bounded, source-linked technical guidance."""
 import os
 import re
-from realtime import technical_v6
+from realtime import technical_v6, review, evidence, behavior
 from realtime.verification import binary_metrics, check
 
 MODELS = {"coder": "qwen2.5-coder:7b", "4b": "qwen3.5:4b"}
@@ -74,13 +74,27 @@ FACTS = (
 )
 
 
-def retrieve(question):
-    text = question[:2400]
-    matches = [(url, fact) for url, (pattern, fact) in zip(SOURCES, FACTS, strict=True)
-               if re.search(pattern, text, re.I | re.S)]
-    if not matches:
-        matches = technical_v6.retrieve(text)
-    return matches[:2]
+def retrieve(question, dense=()):
+    hits = evidence.rank(question, dense)
+    parts = review.parts(question)
+    if len(parts)>1 and hits:
+        # Give a second distinct request a chance to displace a redundant hit.
+        for part in reversed(parts[1:]):
+            if not re.match(r"(?:then |and )?(?:explain|how|why|what|compare|show|give|list)\b",part,re.I):
+                continue
+            extra = evidence.rank(part)
+            if extra and extra[0][0]!=hits[0][0]:
+                return [hits[0],extra[0]]
+    return hits
+
+
+async def grounded(system, question, compact, project, code):
+    if project:
+        dense, status = (), "project"
+    else:
+        dense, status = await evidence.semantic(question)
+    prompt, sources = prepare(system, question, compact, project, code, dense)
+    return prompt, sources, status
 
 
 def implementation(question, code):
@@ -90,7 +104,7 @@ def implementation(question, code):
         question, re.I))
 
 
-def prepare(system, question, compact, project, code):
+def prepare(system, question, compact, project, code, dense=()):
     if project:
         return system + ("\nUse only supplied evidence for personal claims. State missing details "
                          "plainly. Label hypothetical examples and never invent results."), []
@@ -106,13 +120,22 @@ def prepare(system, question, compact, project, code):
         system += ("\nProvide one complete implementation in the requested language. Preserve identifiers, "
                    "schema and constraints. Check edge cases and example outputs before answering. "
                    "Include requested complexity, separating output from auxiliary space. No alternative drafts. Unless requested, omit sample tables, test data, and line-by-line walkthroughs.")
+    if implementation(question, code):
+        system += " Give the smallest working solution first in one language-tagged code fence. Omit demo runners unless explicitly requested."
     if technical_v6.schema(question):
         system += "\nUse only the given tables and columns. Filter groups with HAVING when appropriate."
     if compact and not implementation(question, code) and not re.search(r"\b(code|snippet|example|implement|write)\b", question, re.I):
         system += "\nAnswer in prose only. Do not include a code block."
-    facts = retrieve(question)
+    system += review.plan(question)
+    facts = retrieve(question, dense)
     if facts:
-        system += "\nUse only relevant reference facts:\n" + "\n".join(f for _, f in facts)
+        system += "\nApply relevant constraints below, including failure paths. Ignore unrelated facts:\n" + "\n".join(f for _, f in facts)
+    if compact:
+        system += ("\nCheck the result against every constraint before replying. "
+                   "An example must agree with the implementation. For a failure explain what stops, "
+                   "what is preserved and how control returns. State a missing premise if it changes the answer.")
+        if not facts:
+            system += " No reference matched. Avoid unsupported version-specific claims."
     return system, [url for url, _ in facts]
 
 

@@ -18,7 +18,13 @@ SYSTEM = "Answer this interview question accurately and completely. Be concise."
 OPTIONS = dict(temperature=0.2, seed=42, num_ctx=4096, num_predict=512)
 
 
+RELEASE = False
+
+
 def bank():
+    if RELEASE:
+        from tools.release_cases import bank as release_bank
+        return release_bank()
     if MODELS[1] == "qwen2.5-coder:7b":
         lines = (b.ROOT/"evaluation/v6.tsv").read_text(encoding="utf8").splitlines()
         if len(lines) != 100:
@@ -99,6 +105,9 @@ def run(folder):
         for label, q in pending:
             print(label, flush=True)
             results[label] = generate(model, q)
+            if RELEASE:
+                from tools.release_cases import verify
+                results[label]["behavior"] = verify(int(label.split(":")[0]), results[label]["answer"])
             b.write(path, results)
         # Free VRAM before loading the next model. Run on a dedicated local server.
         with post("generate", dict(model=model, keep_alive=0, stream=False)) as response:
@@ -137,12 +146,16 @@ def score(folder, review):
         cutoff = b.blocked(row) or row["finish"]!="stop"
         if not (factual and complete) and not item["note"].strip():
             raise ValueError(f"Explain rejection at {code}")
+        if RELEASE and n <= 4:
+            cutoff = cutoff or row.get("behavior") != "pass"
         stats[model].append((factual,complete,cutoff,factual and complete and not cutoff))
     passed = {}
     for m, scores in stats.items():
         counts = [sum(col) for col in zip(*scores)]
         passed[m] = {i for i,s in enumerate(scores,1) if s[-1]}
         timings = [results[f"{n}:{m}"] for n in range(1,len(rows)+1)]
+        if RELEASE:
+            print(m, "Python checks", [r.get("behavior","unchecked") for r in timings[:4]])
         print(m, "out of", len(rows), "factual, complete, output flags, strict", counts)
         print("First within 1.5s", sum(r["first"]<=1.5 for r in timings),
               "median first / total seconds",
@@ -155,10 +168,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=["run","score"])
     parser.add_argument("--out",type=Path)
-    parser.add_argument("--coder",action="store_true",help="Compare 4B with Coder 7B on 90 technical prompts")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--release",action="store_true")
+    group.add_argument("--coder",action="store_true",help="Compare 4B with Coder 7B on 90 technical prompts")
     parser.add_argument("--review",type=Path)
     args = parser.parse_args()
-    if args.coder:
+    RELEASE = args.release
+    if RELEASE:
+        args.out = args.out or Path.home()/"KiyraRelease"
+    if args.coder or RELEASE:
         MODELS = (MODELS[0], "qwen2.5-coder:7b")
     args.out = args.out or Path.home()/("KiyraCoderPair" if args.coder else "KiyraModelPair")
     try:
