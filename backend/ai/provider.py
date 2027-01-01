@@ -504,6 +504,8 @@ class OllamaProvider(AIProvider):
                     if line:
                         try:
                             chunk = json.loads(line)
+                            if chunk.get("error"):
+                                raise AIProviderError(f"Ollama stream error: {str(chunk['error'])[:300]}")
                             if content := chunk.get("message", {}).get("content"):
                                 if self.last_first_chunk_ms is None:
                                     self.last_first_chunk_ms = int(
@@ -518,8 +520,19 @@ class OllamaProvider(AIProvider):
                                     chunk.get("prompt_eval_duration"))
                                 self.last_eval_ms = _ns_to_ms(chunk.get("eval_duration"))
                                 break
-                        except json.JSONDecodeError:
-                            continue
+                        except json.JSONDecodeError as exc:
+                            raise AIProviderError("Malformed Ollama stream event") from exc
+                else:
+                    raise AIProviderError("Ollama stream ended without completion marker")
+                if self.last_first_chunk_ms is None:
+                    raise AIProviderError("Ollama completed without answer tokens")
+        except httpx.TimeoutException as exc:
+            raise ProviderUnavailableError("Ollama request timed out") from exc
+        except httpx.HTTPStatusError as exc:
+            detail = (await exc.response.aread())[:300].decode(errors="replace")
+            raise AIProviderError(f"Ollama HTTP {exc.response.status_code}: {detail}") from exc
+        except httpx.TransportError as exc:
+            raise ProviderUnavailableError(f"Ollama transport failure ({type(exc).__name__}): {exc}") from exc
         finally:
             await client.aclose()
 

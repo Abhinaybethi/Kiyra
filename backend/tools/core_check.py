@@ -46,6 +46,10 @@ async def check(provider, path, fresh=False):
         token = answer_path.audit.set(trace)
         try:
             row = await asyncio.wait_for(blind.generate(provider, question, True), 120)
+        except TimeoutError as exc:
+            raise RuntimeError(f"Question {i} exceeded the 120s evaluation deadline") from exc
+        except RuntimeError as exc:
+            raise RuntimeError(f"Question {i}: {exc}") from exc
         finally:
             answer_path.audit.reset(token)
         runtime = trace["runtime"]
@@ -68,6 +72,33 @@ async def check(provider, path, fresh=False):
     return int(any(r["flags"] for r in rows))
 
 
+async def live(provider, folder, fresh):
+    from ai.provider import AIProviderError
+    try:
+        tags = await asyncio.to_thread(blind.local_models)
+    except (OSError, ValueError, KeyError) as exc:
+        raise RuntimeError(f"Cannot list models at 127.0.0.1:11434 ({exc}). Check ollama list and start Ollama.") from exc
+    if provider.model_name not in tags:
+        raise RuntimeError(f"Missing local model {provider.model_name}. Check ollama list.")
+    print(f"Warming {provider.model_name} before timing questions...", flush=True)
+    for attempt in range(2):
+        try:
+            stream = await provider.complete([{"role":"user", "content":"Reply OK"}],
+                                             stream=True, temperature=0, max_tokens=8)
+            async with asyncio.timeout(120):
+                output = "".join([chunk async for chunk in stream])
+            if not output.strip():
+                raise AIProviderError("Warmup produced no text")
+            break
+        except (AIProviderError, TimeoutError) as exc:
+            detail = str(exc) or "120s warmup deadline exceeded"
+            if attempt:
+                raise RuntimeError(f"Warmup failed: {detail}") from exc
+            print(f"Warmup failed: {detail}. Retrying once...", flush=True)
+            await asyncio.sleep(1)
+    return await check(provider, folder/("fresh.json" if fresh else "live.json"), fresh)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=list(core.MODELS), default="coder")
@@ -82,7 +113,10 @@ if __name__ == "__main__":
         if args.live:
             from ai.provider import get_provider
             folder.mkdir(parents=True, exist_ok=True)
-            raise SystemExit(asyncio.run(check(get_provider(), folder/("fresh.json" if args.fresh else "live.json"), args.fresh)))
+            try:
+                raise SystemExit(asyncio.run(live(get_provider(), folder, args.fresh)))
+            except (RuntimeError, OSError) as exc:
+                raise SystemExit(f"Core check incomplete. {exc}") from None
         foundation.Probe.model_name = core.MODELS[args.profile]
         foundation.quick()
         asyncio.run(foundation.audit_sessions(folder))

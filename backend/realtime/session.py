@@ -2018,7 +2018,8 @@ class LiveSession:
                     token_deadline = time.monotonic() + budget
                 remaining = token_deadline - time.monotonic()
                 if remaining <= 0:
-                    break  # dead stream — no token within the deadline
+                    stage = "next token" if tokens else "first token"
+                    raise AIProviderError(f"Timed out waiting for {stage} after {budget}s")
                 try:
                     tok = await asyncio.wait_for(
                         q.get(), timeout=min(remaining, 1.0)
@@ -2026,6 +2027,8 @@ class LiveSession:
                 except asyncio.TimeoutError:
                     continue  # deadline not reached — re-check supersede each second
                 token_deadline = None  # token arrived — fresh deadline for the next one
+                if isinstance(tok, Exception):
+                    raise tok
                 if tok is _ANSWER_END:
                     break
                 if latency["llm_ttft_ms"] == 0.0:
@@ -2284,8 +2287,9 @@ class LiveSession:
                 await q.put(tok)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            # Deliver failure in order, even after partial output.
+            await q.put(exc)
         finally:
             await q.put(end_sentinel)
 
@@ -2522,6 +2526,8 @@ class LiveSession:
 
                 if tok is None:
                     continue
+                if isinstance(tok, Exception):
+                    raise tok
                 if tok is _SPEC_END:
                     # Stream finished. DO NOT discard the buffer: hold it and
                     # wait for the final transcript below.
