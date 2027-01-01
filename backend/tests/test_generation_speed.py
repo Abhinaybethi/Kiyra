@@ -303,3 +303,24 @@ def test_overlay_has_no_hide_show_button():
     assert '<F9>' in src
     assert "def toggle_visibility" in src
     assert "toggle_visibility" in src
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["coder", "4b"])
+async def test_core_batches_match_warmup_and_live(profile, captured_payloads, monkeypatch):
+    from ai.provider import get_provider
+    monkeypatch.setenv("KIYRA_CORE", profile)
+    provider = get_provider()
+    await provider.warmup()
+    stream = await provider.complete([{"role": "user", "content": "hi"}], stream=True)
+    async for _ in stream:
+        pass
+    assert len(captured_payloads) == 2
+    for payload in captured_payloads:
+        options = payload["options"]
+        assert options["num_ctx"] == settings.ollama_num_ctx
+        for name in ("num_batch", "num_ubatch"):
+            if profile == "coder":
+                assert name not in options
+            else:
+                assert options[name] == getattr(settings, "ollama_" + name)

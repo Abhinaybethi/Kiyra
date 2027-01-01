@@ -387,11 +387,13 @@ class OllamaProvider(AIProvider):
         model: str = None,
         timeout: int = None,
         max_retries: int = 2,
+        *, auto_batch: bool = False,
     ):
         self._base_url = (base_url or settings.ollama_base_url or "").rstrip("/")
         self._model = model or settings.model_name
         self._timeout = timeout or settings.ollama_timeout
         self._max_retries = max_retries
+        self._auto_batch = auto_batch
         # Token counts from the last stream's `done` chunk (Ollama reports
         # them there). Used for [KIYRA-PERF] prompt/completion accounting.
         self.last_prompt_tokens: Optional[int] = None
@@ -449,20 +451,13 @@ class OllamaProvider(AIProvider):
         num_ctx = getattr(settings, "ollama_num_ctx", 0)
         if num_ctx:
             payload["options"]["num_ctx"] = int(num_ctx)
-        # Prefill batch sizes. Bigger batches make the prompt evaluation
-        # (the "prefill" phase before the first token) dramatically faster on
-        # a local GPU: measured 1034 ms -> 143 ms for a 699-token prompt.
-        #
-        # These are sent on EVERY request — including the startup warmup — on
-        # purpose. Ollama re-allocates the compute pool when they change and
-        # reloads the runner (~20 s), so the warmup has to pin exactly the
-        # same values the live requests use.
-        num_batch = getattr(settings, "ollama_num_batch", 0)
-        if num_batch:
-            payload["options"]["num_batch"] = int(num_batch)
-        num_ubatch = getattr(settings, "ollama_num_ubatch", 0)
-        if num_ubatch:
-            payload["options"]["num_ubatch"] = int(num_ubatch)
+        # Keep warmup and live requests identical. On the 6 GB RTX 3050,
+        # Coder 7B decoded faster without forced 2048-token batches.
+        if not self._auto_batch:
+            for name in ("num_batch", "num_ubatch"):
+                value = getattr(settings, "ollama_" + name, 0)
+                if value:
+                    payload["options"][name] = int(value)
 
         if stream:
             self.last_options = dict(payload["options"])
@@ -509,6 +504,8 @@ class OllamaProvider(AIProvider):
                     if line:
                         try:
                             chunk = json.loads(line)
+                            if chunk.get("error"):
+                                raise AIProviderError(f"Ollama stream error: {str(chunk['error'])[:300]}")
                             if content := chunk.get("message", {}).get("content"):
                                 if self.last_first_chunk_ms is None:
                                     self.last_first_chunk_ms = int(
@@ -523,8 +520,19 @@ class OllamaProvider(AIProvider):
                                     chunk.get("prompt_eval_duration"))
                                 self.last_eval_ms = _ns_to_ms(chunk.get("eval_duration"))
                                 break
-                        except json.JSONDecodeError:
-                            continue
+                        except json.JSONDecodeError as exc:
+                            raise AIProviderError("Malformed Ollama stream event") from exc
+                else:
+                    raise AIProviderError("Ollama stream ended without completion marker")
+                if self.last_first_chunk_ms is None:
+                    raise AIProviderError("Ollama completed without answer tokens")
+        except httpx.TimeoutException as exc:
+            raise ProviderUnavailableError("Ollama request timed out") from exc
+        except httpx.HTTPStatusError as exc:
+            detail = (await exc.response.aread())[:300].decode(errors="replace")
+            raise AIProviderError(f"Ollama HTTP {exc.response.status_code}: {detail}") from exc
+        except httpx.TransportError as exc:
+            raise ProviderUnavailableError(f"Ollama transport failure ({type(exc).__name__}): {exc}") from exc
         finally:
             await client.aclose()
 
@@ -640,7 +648,8 @@ def get_provider(override_model: str = None, db: Optional[Session] = None) -> AI
     from realtime.core import MODELS, profile
     key = profile()
     if key and override_model is None:
-        return OllamaProvider(base_url="http://127.0.0.1:11434", model=MODELS[key])
+        return OllamaProvider(base_url="http://127.0.0.1:11434", model=MODELS[key],
+                              auto_batch=key == "coder")
     provider_type = settings.model_provider.lower()
     model_name = override_model or settings.model_name
     base_url: Optional[str] = None

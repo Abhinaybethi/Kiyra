@@ -72,7 +72,11 @@ async def generate(provider, question, pipeline):
             await session._answer_task
         events = [e["payload"] for e in session.ws.sent if e["type"] == "answer.generated"]
         if len(events) != 1:
-            raise RuntimeError("No completed answer from Kiyra")
+            errors = [e["payload"] for e in session.ws.sent if e["type"] == "session.error"]
+            if errors:
+                error = errors[-1]
+                raise RuntimeError(f"{error.get('code')}: {error.get('message')}")
+            raise RuntimeError(f"Expected one completed answer from Kiyra, received {len(events)}")
         data = events[0]
         answer = data["answer"]
         metrics = data.get("generation_metrics") or {}

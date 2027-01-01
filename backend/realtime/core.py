@@ -2,6 +2,7 @@
 import os
 import re
 from realtime import technical_v6
+from realtime.verification import binary_metrics, check
 
 MODELS = {"coder": "qwen2.5-coder:7b", "4b": "qwen3.5:4b"}
 
@@ -41,11 +42,11 @@ FACTS = (
     (r"\.then\s*\(|\bpromises? (?:chain|handler)|\bthen (?:handler|callback)|\.catch\(",
      "Each then creates a new promise. Handlers run asynchronously. A returned value fulfills it, a returned promise is adopted, and a throw rejects it. Nonfunctions pass the corresponding outcome through."),
     (r"headersSent|error.handling middleware|express.*(?:error|reject)|reject.*express",
-     "Register (err, req, res, next) after routes. If headers were sent, return next(err). Express 5 forwards rejections from returned promises."),
+     "Register (err, req, res, next) after routes. If headers were sent, return next(err). After streaming begins, the default handler closes the connection instead of sending a second response. Express 5 forwards rejections from returned promises."),
     (r"\b(?:sequelize|hasone|hasmany|belongsto|belongstomany)\b.*(?:foreign key|association|hasone|hasmany|belongsto)|\b(?:hasone|belongsto)\b",
-     "Sequelize v6 hasOne and hasMany place the foreign key on the target. belongsTo places it on the source. For one-to-one enforce uniqueness. belongsToMany uses a junction table."),
+     "Sequelize v6 hasOne and hasMany place the foreign key on the target. belongsTo places it on the source. For one-to-one explicitly enforce uniqueness on the referencing column. A foreign key alone permits multiple rows. belongsToMany uses a junction table."),
     (r"\buseeffect\b|\breact\b.*\b(?:effect|cleanup|subscription)\b",
-     "Effect setup may return a cleanup function, never a promise. Put async work inside setup. Undo subscriptions before setup with changed dependencies and on unmount. Development Strict Mode can rehearse setup and cleanup."),
+     "Effect setup may return a cleanup function, never a promise. Subscribe before returning cleanup. Cleanup must unsubscribe that same resource. Put async work inside setup. Undo subscriptions before setup with changed dependencies and on unmount. Development Strict Mode can rehearse setup and cleanup."),
     (r"\bbackpressure\b|\b(?:node|writable|stream)\b.*(?:drain|write\(|writing|highwatermark)",
      "For a healthy writable, false from write means the chunk was accepted but producers should pause until drain. Do not resend that chunk."),
     (r"\bsql\b.*(?:aggregate|count|average|group|sum|minimum|maximum)|\b(?:count|sum|avg|min|max)\s*\([^)]*\).*\bfrom\b",
@@ -95,14 +96,20 @@ def prepare(system, question, compact, project, code):
                          "plainly. Label hypothetical examples and never invent results."), []
     if compact:
         system = ("Answer directly in natural spoken language. Cover each requested part in order. "
-                  "Give the conclusion first, then the reason. Use a short separate example when useful. "
+                  "Start with the answer itself. Skip introductions, analogies, restatements and closing summaries. "
                   "Avoid personal claims. State assumptions or ask for missing information.")
+    if compact and not implementation(question, code):
+        system += (" Aim for 3-5 short sentences unless more depth is requested. "
+                   "Use one brief example on a separate line when useful. "
+                   "Do not write code unless requested. Preserve essential conditions and limitations.")
     if implementation(question, code):
         system += ("\nProvide one complete implementation in the requested language. Preserve identifiers, "
                    "schema and constraints. Check edge cases and example outputs before answering. "
-                   "Include requested complexity. No alternative drafts.")
+                   "Include requested complexity, separating output from auxiliary space. No alternative drafts. Unless requested, omit sample tables, test data, and line-by-line walkthroughs.")
     if technical_v6.schema(question):
         system += "\nUse only the given tables and columns. Filter groups with HAVING when appropriate."
+    if compact and not implementation(question, code) and not re.search(r"\b(code|snippet|example|implement|write)\b", question, re.I):
+        system += "\nAnswer in prose only. Do not include a code block."
     facts = retrieve(question)
     if facts:
         system += "\nUse only relevant reference facts:\n" + "\n".join(f for _, f in facts)
@@ -111,7 +118,7 @@ def prepare(system, question, compact, project, code):
 
 def warnings(question, answer, code):
     code = implementation(question, code)
-    issues = []
+    issues = check(question, answer)
     if answer.count("```") % 2:
         issues.append("Unclosed code block")
     if code and not re.search(r"```|\b(?:function|def|return|select|class|const|let|with)\b|=>|[{};]", answer, re.I):

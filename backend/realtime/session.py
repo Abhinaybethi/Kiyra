@@ -1954,6 +1954,8 @@ class LiveSession:
                 rag_note = "backend_basics"
             exact = (qwen_candidate.exact(original_question)
                      if not note and source != "screenshot" else None)
+            if use_core and compact and exact is None:
+                exact = core.binary_metrics(original_question)
             if exact is not None:
                 basic = exact
                 topics = ()
@@ -2016,7 +2018,8 @@ class LiveSession:
                     token_deadline = time.monotonic() + budget
                 remaining = token_deadline - time.monotonic()
                 if remaining <= 0:
-                    break  # dead stream — no token within the deadline
+                    stage = "next token" if tokens else "first token"
+                    raise AIProviderError(f"Timed out waiting for {stage} after {budget}s")
                 try:
                     tok = await asyncio.wait_for(
                         q.get(), timeout=min(remaining, 1.0)
@@ -2024,6 +2027,8 @@ class LiveSession:
                 except asyncio.TimeoutError:
                     continue  # deadline not reached — re-check supersede each second
                 token_deadline = None  # token arrived — fresh deadline for the next one
+                if isinstance(tok, Exception):
+                    raise tok
                 if tok is _ANSWER_END:
                     break
                 if latency["llm_ttft_ms"] == 0.0:
@@ -2282,8 +2287,9 @@ class LiveSession:
                 await q.put(tok)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            # Deliver failure in order, even after partial output.
+            await q.put(exc)
         finally:
             await q.put(end_sentinel)
 
@@ -2470,11 +2476,16 @@ class LiveSession:
             if topics and basic:
                 topics = ()
                 rag_note = "backend_basics"
-            local_answer = "" if topics or compact else basic or direct(question) or sql_definition(question) or reference(question)
+            exact = core.binary_metrics(original_question) if use_core and compact else None
+            if exact:
+                basic = exact
+                natural = True
+                metrics["route"] = "calculation"
+            local_answer = exact or ("" if topics or compact else basic or direct(question) or sql_definition(question) or reference(question))
             runtime = answer_path.describe(
                 self.provider, original_question, normalized_question, question,
                 resolution.resolved_question, user_prompt, direct=bool(local_answer),
-                compact=compact, speculative=True)
+                compact=compact, exact=bool(exact), speculative=True)
             if use_core:
                 runtime.update(profile=core.profile(), sources=[] if local_answer else sources)
             if local_answer:
@@ -2515,6 +2526,8 @@ class LiveSession:
 
                 if tok is None:
                     continue
+                if isinstance(tok, Exception):
+                    raise tok
                 if tok is _SPEC_END:
                     # Stream finished. DO NOT discard the buffer: hold it and
                     # wait for the final transcript below.
