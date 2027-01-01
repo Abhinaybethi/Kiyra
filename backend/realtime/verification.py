@@ -43,6 +43,10 @@ def js_checks(body):
         if not re.search(r"(?:\bimport\s+Sequelize\b|\b(?:const|let|var)\s+Sequelize\b|"
                          r"\{[^{}]*\bSequelize\b[^{}]*\}\s*(?:from|=))", body):
             issues.append("Missing Sequelize constructor import")
+    if re.search(r"\bsetTimeout\s*\([^;\n]*\)\.then\s*\(", body):
+        issues.append("Check .then on timer handle")
+    if re.search(r"\b(\w+\.write\(\w+\))\s*;\s*if\s*\(\s*!\s*\1\s*\)", body):
+        issues.append("Duplicate write before backpressure check")
     return issues
 
 
@@ -81,4 +85,17 @@ def check(question, answer):
     if "complexity" in q and "return" in q and re.search(r"\bO\(w\)", a):
         if not re.search(r"(?:output|result|returned).{0,50}O\(n\)|O\(n\).{0,50}(?:output|result|returned)", a, re.I):
             issues.append("Check space for the returned output separately")
+    if "cache" in q and "promise" in q and "reject" in q and "newer" in q:
+        if ".has(" in a and ".get(" in a and not re.search(r"===|!==|identity|same promise", a, re.I):
+            issues.append("Check promise identity before evicting a rejected entry")
+    if "subscription" in q and "useeffect" in q and "fetch(" in a and not re.search(
+            r"\b(?:subscribe\w*|WebSocket|EventSource|addEventListener)\s*\(", a, re.I):
+        issues.append("A single fetch may not implement a live subscription")
+    labels = re.search(r"\ball (?:\d+ )?\w+ as (\w+)\b.*?\bwith (\w+) (?:as )?positive\b", q)
+    if labels and labels[1] != labels[2]:
+        if re.search(r"\bTP\b\W{0,8}[1-9]\d*\b", a):
+            issues.append("No positive predictions implies TP and FP must both be zero")
+    if "binary tree" in q and "level" in q and "output complexity" in q:
+        if re.search(r"completely unbalanced|skewed", a, re.I) and "O(w)" not in a:
+            issues.append("Check queue width versus number of output levels")
     return list(dict.fromkeys(issues))
