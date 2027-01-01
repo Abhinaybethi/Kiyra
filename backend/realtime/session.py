@@ -1954,6 +1954,8 @@ class LiveSession:
                 rag_note = "backend_basics"
             exact = (qwen_candidate.exact(original_question)
                      if not note and source != "screenshot" else None)
+            if use_core and compact and exact is None:
+                exact = core.binary_metrics(original_question)
             if exact is not None:
                 basic = exact
                 topics = ()
@@ -2470,11 +2472,16 @@ class LiveSession:
             if topics and basic:
                 topics = ()
                 rag_note = "backend_basics"
-            local_answer = "" if topics or compact else basic or direct(question) or sql_definition(question) or reference(question)
+            exact = core.binary_metrics(original_question) if use_core and compact else None
+            if exact:
+                basic = exact
+                natural = True
+                metrics["route"] = "calculation"
+            local_answer = exact or ("" if topics or compact else basic or direct(question) or sql_definition(question) or reference(question))
             runtime = answer_path.describe(
                 self.provider, original_question, normalized_question, question,
                 resolution.resolved_question, user_prompt, direct=bool(local_answer),
-                compact=compact, speculative=True)
+                compact=compact, exact=bool(exact), speculative=True)
             if use_core:
                 runtime.update(profile=core.profile(), sources=[] if local_answer else sources)
             if local_answer:
