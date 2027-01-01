@@ -1,39 +1,12 @@
 """Local reference search, request planning and optional bounded draft review."""
 import os
-from collections import Counter
-from functools import lru_cache
-from math import log
-from pathlib import Path
+import inspect
+from realtime import evidence
 import re
 
 
-def words(text):
-    return set(re.findall(r"[a-z][a-z0-9-]+", text.lower()))
-
-
-@lru_cache(maxsize=1)
-def index():
-    # Only this curated file is searchable. Never scan evaluation or history.
-    rows = []
-    df = Counter()
-    for line in Path(__file__).with_name("reference.tsv").read_text(encoding="utf8").splitlines():
-        keys, url, fact = line.split("\t")
-        terms = words(keys)
-        df.update(terms)
-        rows.append((terms, url, fact))
-    return rows, df
-
-
 def search(text):
-    query = words(text[:2400])
-    rows, df = index()
-    ranked = []
-    for terms, url, fact in rows:
-        overlap = terms & query
-        if len(overlap) >= 2 or overlap & {"abortcontroller", "heapq", "usesyncexternalstore", "if-match", "unref"}:
-            score = sum(log(1 + len(rows)/df[w]) for w in sorted(overlap))
-            ranked.append((score, url, fact))
-    return [(u, f) for _, u, f in sorted(ranked, reverse=True)[:2]]
+    return evidence.rank(text)
 
 
 def parts(question):
@@ -61,8 +34,9 @@ def plan(question):
             ", ".join(labels) + "). Preserve constraints. Do not print a checklist.")
 
 
-def enabled():
-    return os.getenv("KIYRA_REVIEW") == "1"
+def enabled(code=False):
+    mode = os.getenv("KIYRA_REVIEW", "0")
+    return mode == "1" or (mode == "code" and code)
 
 
 async def reviewed(provider, messages, options, assess, report):
@@ -72,7 +46,8 @@ async def reviewed(provider, messages, options, assess, report):
         report["attempts"] = attempt + 1
         stream = await provider.complete(current, **options)
         draft = "".join([piece async for piece in stream]).strip()
-        issues = list(assess(draft))
+        result = assess(draft)
+        issues = list(await result if inspect.isawaitable(result) else result)
         if not draft:
             issues.append("Empty draft")
         if getattr(provider, "last_done_reason", None) == "length":

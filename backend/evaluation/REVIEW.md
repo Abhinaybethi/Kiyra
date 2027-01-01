@@ -6,14 +6,14 @@ Run commands from backend with Ollama available on loopback port 11434.
 
 Set KIYRA_CORE=coder or KIYRA_CORE=4b before starting the backend. These profiles
 rank local technical notes from realtime/reference.tsv and built-in references.
-No evaluation file is indexed. Search matches keywords and can miss paraphrases.
+No evaluation file is indexed. See [ENGINE.md](ENGINE.md) for hybrid search, code review and the integrated regression runner.
 Planning splits up to six parts and adds guidance to the prompt.
 
 Set KIYRA_REVIEW=1 to buffer compact model answers until checks finish.
 A warning or empty draft triggers one replacement attempt. A second failed check
 raises an error. A provider connection failure must be resolved separately.
 The checks catch selected defects and cannot certify factual correctness.
-Normal incremental delivery remains available with KIYRA_REVIEW=0.
+Use KIYRA_REVIEW=code for compact implementations only, or 0 for incremental delivery.
 Computed answers and contextual routes bypass this additional review.
 
 Run `uv run python tools/core_check.py --live --fresh` for an integrated

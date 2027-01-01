@@ -1929,7 +1929,7 @@ class LiveSession:
             use_core = core.active(self.provider)
             sources = []
             if use_core:
-                system, sources = core.prepare(
+                system, sources, retrieval = await core.grounded(
                     system, question, compact, bool(project_evidence or analysis.project_related or topics),
                     analysis.requires_code)
             else:
@@ -1970,7 +1970,7 @@ class LiveSession:
                 resolution.resolved_question, user_prompt, direct=bool(local_answer),
                 compact=compact, exact=exact is not None)
             if use_core:
-                runtime.update(profile=core.profile(), sources=[] if local_answer else sources)
+                runtime.update(profile=core.profile(), retrieval=retrieval, sources=[] if local_answer else sources)
             if local_answer:
                 metrics["finish_reason"] = "stop"
             stream = await self._answer_stream(
@@ -1980,7 +1980,8 @@ class LiveSession:
                     {"role": "user", "content": user_prompt},
                 ],
                 review_context=(question, analysis.requires_code, runtime)
-                if use_core and compact and not local_answer and core.review.enabled() else None,
+                if use_core and compact and not local_answer and core.review.enabled(
+                    core.implementation(question, analysis.requires_code)) else None,
                 stream=True,
                 temperature=per_type_temp,
                 max_tokens=per_type_max,
@@ -2109,9 +2110,13 @@ class LiveSession:
             if not answer.strip():
                 raise AIProviderError("No answer generated. Check model availability and retry.")
             issues = (coverage_warnings(question, answer) + project_warnings
-                          + answer_issues(answer, question, qtype))
+                          + answer_issues(answer, question, qtype, require_costs=(
+                              not use_core or bool(re.search(r"\b(?:complexit(?:y|ies)|big.?o|time and space)\b", question, re.I)))))
             if use_core and not local_answer:
                 issues.extend(core.warnings(question, answer, analysis.requires_code))
+                issues.extend(await core.behavior.inspect_answer(question, answer, runtime))
+                metrics.update(validation=runtime["behavior"], retrieval=runtime["retrieval"],
+                               reference_urls=runtime["sources"], attempts=runtime.get("attempts", 1))
             issues.extend(evidence_warnings(analysis, context, project_evidence) + technical_v6.warnings(answer))
             if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                 issues.append("Output limit reached")
@@ -2273,8 +2278,10 @@ class LiveSession:
         if review_context:
             question, code, runtime = review_context
 
-            def assess(draft):
-                return core.warnings(question, draft, code) + coverage_warnings(question, draft)
+            async def assess(draft):
+                problems = core.warnings(question, draft, code) + coverage_warnings(question, draft)
+                problems.extend(await core.behavior.inspect_answer(question, draft, runtime))
+                return problems
 
             return core.review.reviewed(self.provider, args[0], kwargs, assess, runtime)
         if not direct:
@@ -2465,7 +2472,7 @@ class LiveSession:
             use_core = core.active(self.provider)
             sources = []
             if use_core:
-                system, sources = core.prepare(
+                system, sources, retrieval = await core.grounded(
                     system, question, compact, bool(project_evidence or analysis.project_related or topics),
                     analysis.requires_code)
             else:
@@ -2496,7 +2503,7 @@ class LiveSession:
                 resolution.resolved_question, user_prompt, direct=bool(local_answer),
                 compact=compact, exact=bool(exact), speculative=True)
             if use_core:
-                runtime.update(profile=core.profile(), sources=[] if local_answer else sources)
+                runtime.update(profile=core.profile(), retrieval=retrieval, sources=[] if local_answer else sources)
             if local_answer:
                 metrics["finish_reason"] = "stop"
             stream = await self._answer_stream(
@@ -2506,7 +2513,8 @@ class LiveSession:
                     {"role": "user", "content": user_prompt},
                 ],
                 review_context=(question, analysis.requires_code, runtime)
-                if use_core and compact and not local_answer and core.review.enabled() else None,
+                if use_core and compact and not local_answer and core.review.enabled(
+                    core.implementation(question, analysis.requires_code)) else None,
                 stream=True,
                 temperature=per_type_temp,
                 max_tokens=per_type_max,
@@ -2590,9 +2598,13 @@ class LiveSession:
                 if not answer.strip():
                     raise AIProviderError("No answer generated. Check model availability and retry.")
                 issues = (coverage_warnings(question, answer) + project_warnings
-                          + answer_issues(answer, question, qtype))
+                          + answer_issues(answer, question, qtype, require_costs=(
+                              not use_core or bool(re.search(r"\b(?:complexit(?:y|ies)|big.?o|time and space)\b", question, re.I)))))
                 if use_core and not local_answer:
                     issues.extend(core.warnings(question, answer, analysis.requires_code))
+                    issues.extend(await core.behavior.inspect_answer(question, answer, runtime))
+                    metrics.update(validation=runtime["behavior"], retrieval=runtime["retrieval"],
+                                   reference_urls=runtime["sources"], attempts=runtime.get("attempts", 1))
                 issues.extend(evidence_warnings(analysis, context, project_evidence) + technical_v6.warnings(answer))
                 if metrics.get("finish_reason", getattr(self.provider, "last_done_reason", None)) == "length":
                     issues.append("Output limit reached")
