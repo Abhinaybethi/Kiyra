@@ -1,0 +1,12 @@
+Write only Python def solve(x) returning the sum of strictly positive integers in list x. Use a loop.	sum excludes negatives|empty returns zero
+Write only Python def solve(x) counting zero entries in integer list x using a loop.	counts duplicates|empty returns zero
+Write only Python def solve(x) reversing every character except the first, which stays in place. Use slicing and handle empty strings.	first preserved|remaining suffix reversed|empty safe
+Write only Python def solve(x) returning the smallest negative integer in list x or None if absent. Use a loop.	minimum not closest to zero|absent returns None
+Two concurrent requests spend the same remaining coupon. How can a SQL update prevent overspending and reveal which request won?	guard decrement with remaining count|inspect affected rows or returning
+An unordered event feed uses offset pagination. What happens when a newer item arrives between pages and how would you stabilize it?	duplicates or gaps|unique tie breaker|seek with cursor
+A map callback starts an async save but returns nothing. Why can Promise.all finish early and how should failures reach the caller?	return each promise|await aggregate and propagate rejection
+A component starts a timer on every render. How would you keep a single timer and avoid reading an old counter?	effect cleanup|functional state update or equivalent
+An image classifier scores well when adjacent video frames are randomly split. Why could deployment fail and how would you redesign validation?	correlated frames leak|group by source video or subject
+A Python function accumulates records across independent calls through a default argument. Explain and fix without discarding a supplied empty list.	default evaluated once|explicit None test
+A queue worker can crash after committing an invoice but before acknowledging the message. How can retries avoid duplicates?	stable event identifier|atomic deduplication with write|ack after commit
+A customer table is joined to both orders and phone numbers. Why might total sales double and how do you fix it without losing equal-priced orders?	join fanout|aggregate sales separately and prevent re-summing|avoid distinct amounts

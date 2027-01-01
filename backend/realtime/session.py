@@ -1979,6 +1979,8 @@ class LiveSession:
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
                 ],
+                review_context=(question, analysis.requires_code, runtime)
+                if use_core and compact and not local_answer and core.review.enabled() else None,
                 stream=True,
                 temperature=per_type_temp,
                 max_tokens=per_type_max,
@@ -2267,7 +2269,14 @@ class LiveSession:
     # Speculative generation (buffered until validated; never shown early)
     # ────────────────────────────────────────────────────────────────────────
 
-    async def _answer_stream(self, direct, *args, **kwargs):
+    async def _answer_stream(self, direct, *args, review_context=None, **kwargs):
+        if review_context:
+            question, code, runtime = review_context
+
+            def assess(draft):
+                return core.warnings(question, draft, code) + coverage_warnings(question, draft)
+
+            return core.review.reviewed(self.provider, args[0], kwargs, assess, runtime)
         if not direct:
             return await self.provider.complete(*args, **kwargs)
 
@@ -2496,6 +2505,8 @@ class LiveSession:
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt},
                 ],
+                review_context=(question, analysis.requires_code, runtime)
+                if use_core and compact and not local_answer and core.review.enabled() else None,
                 stream=True,
                 temperature=per_type_temp,
                 max_tokens=per_type_max,

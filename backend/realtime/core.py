@@ -1,7 +1,7 @@
 """Opt-in local profiles and bounded, source-linked technical guidance."""
 import os
 import re
-from realtime import technical_v6
+from realtime import technical_v6, review
 from realtime.verification import binary_metrics, check
 
 MODELS = {"coder": "qwen2.5-coder:7b", "4b": "qwen3.5:4b"}
@@ -78,9 +78,16 @@ def retrieve(question):
     text = question[:2400]
     matches = [(url, fact) for url, (pattern, fact) in zip(SOURCES, FACTS, strict=True)
                if re.search(pattern, text, re.I | re.S)]
-    if not matches:
-        matches = technical_v6.retrieve(text)
-    return matches[:2]
+    ranked = review.search(text)
+    for part in review.parts(text):
+        for hit in review.search(part):
+            if hit not in ranked:
+                ranked.append(hit)
+    candidates = matches[:1] + ranked + matches[1:] + technical_v6.retrieve(text)
+    unique = {}
+    for url, fact in candidates:
+        unique.setdefault(url, fact)
+    return list(unique.items())[:2]
 
 
 def implementation(question, code):
@@ -110,6 +117,7 @@ def prepare(system, question, compact, project, code):
         system += "\nUse only the given tables and columns. Filter groups with HAVING when appropriate."
     if compact and not implementation(question, code) and not re.search(r"\b(code|snippet|example|implement|write)\b", question, re.I):
         system += "\nAnswer in prose only. Do not include a code block."
+    system += review.plan(question)
     facts = retrieve(question)
     if facts:
         system += "\nUse only relevant reference facts:\n" + "\n".join(f for _, f in facts)
